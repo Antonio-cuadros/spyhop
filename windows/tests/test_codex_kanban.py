@@ -1,0 +1,150 @@
+import http.client
+import json
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import codex_board as board
+import codex_sessions as sessions
+
+
+THREAD = "034ae654-8270-7ee1-9af7-2ed54c221547"
+OTHER = "034ae654-8270-7ee1-9af7-2ed54c221548"
+NOW = 1_798_730_000
+
+
+class CodexKanbanTest(unittest.TestCase):
+    def setUp(self):
+        fixture = tempfile.TemporaryDirectory()
+        self.addCleanup(fixture.cleanup)
+        self.home = Path(fixture.name)
+        self.local = sessions.LocalSessions(self.home)
+        self.path = self.home / "sessions" / "2026" / "12" / "31" / f"rollout-{THREAD}.jsonl"
+        self.path.parent.mkdir(parents=True)
+
+    def index(self):
+        db = sqlite3.connect(self.home / "state_5.sqlite")
+        try:
+            db.execute("CREATE TABLE threads (id, title, cwd, source, rollout_path, updated_at, updated_at_ms, archived)")
+            db.executemany("INSERT INTO threads VALUES (?,?,?,?,?,?,?,?)", [
+                (THREAD, "Título original", r"C:\work\Android", "vscode", str(self.path), NOW, 0, 0),
+                (OTHER, "Subagente", "", '{"subagent":"review"}', "", NOW, 0, 0),
+                ("034ae654-8270-7ee1-9af7-2ed54c221549", "Archivada", "", "cli", "", NOW, 0, 1),
+            ])
+            db.commit()
+        finally:
+            db.close()
+
+    def write(self, *records):
+        with self.path.open("w", encoding="utf-8") as file:
+            for record in records:
+                file.write(json.dumps({"type": "event_msg", "payload": record}) + "\n")
+
+    def test_title_and_completion_from_local_files(self):
+        self.index()
+        self.write({"type": "task_complete", "turn_id": "1", "last_agent_message": "PRIVATE"})
+        (self.home / "session_index.jsonl").write_text(
+            json.dumps({"id": THREAD, "thread_name": "Pruebas de Android"}) + "\n", encoding="utf-8"
+        )
+        cards = self.local.snapshot({}, NOW)
+        self.assertEqual([(c["title"], c["project"], c["status"]) for c in cards],
+                         [("Pruebas de Android", "Android", "finished")])
+        self.assertNotIn("PRIVATE", json.dumps(cards))
+
+    def test_durable_evidence_does_not_infer_work_or_wait(self):
+        self.write({"type": "task_started", "turn_id": "B"},
+                   {"type": "turn_aborted", "turn_id": "A"})
+        self.assertEqual(sessions.rollout_status(self.path), "open")
+        self.assertEqual(sessions.card_status(None, "open"), ("unknown", "open"))
+        with self.path.open("a", encoding="utf-8") as file:
+            file.write('{"type":"event_msg","payload":{"type":"task_complete","turn_id":"B"}}')
+        self.assertEqual(sessions.rollout_status(self.path), "open")
+        with self.path.open("a", encoding="utf-8") as file:
+            file.write("\n")
+        self.assertEqual(sessions.rollout_status(self.path), "finished")
+        self.write({"type": "task_complete", "error": {"message": "PRIVATE"}})
+        self.assertEqual(sessions.rollout_status(self.path), "error")
+
+    def test_live_status_supersedes_last_completed_turn(self):
+        self.index()
+        self.write({"type": "task_complete"})
+        active = {"type": "active", "activeFlags": ["waitingOnApproval"]}
+        live = {THREAD: {"name": "Título en vivo", "status": active, "updatedAt": NOW},
+                OTHER: {"parentThreadId": THREAD, "status": active}}
+        cards = self.local.snapshot(live, NOW)
+        self.assertEqual([(c["title"], c["status"], c["evidence"]) for c in cards],
+                         [("Título en vivo", "waiting", "approval")])
+        active["activeFlags"] = ["waitingOnUserInput"]
+        self.assertEqual(self.local.snapshot(live, NOW)[0]["evidence"], "input")
+        active["activeFlags"] = []
+        self.assertEqual(self.local.snapshot(live, NOW)[0]["status"], "working")
+        live[THREAD]["status"] = {"type": "idle"}
+        self.assertEqual(self.local.snapshot(live, NOW)[0]["status"], "finished")
+
+    def test_proxy_reads_only_metadata(self):
+        proxy = sessions.LiveCodex(self.home)
+        self.addCleanup(proxy.close)
+        proxy.socket.parent.mkdir()
+        proxy.socket.touch()
+        fixture = """
+import json, sys
+for line in sys.stdin:
+    request = json.loads(line)
+    if "id" not in request:
+        assert request["method"] == "initialized"
+        continue
+    method = request["method"]
+    if method == "initialize":
+        result = {}
+    elif method == "thread/loaded/list":
+        result = {"data": [sys.argv[1]]}
+    elif method == "thread/read":
+        assert request["params"] == {"threadId": sys.argv[1], "includeTurns": False}
+        result = {"thread": {"id": sys.argv[1], "name": "Título", "preview": "PRIVATE",
+                             "status": {"type": "active", "activeFlags": ["waitingOnUserInput"]}}}
+    else:
+        raise AssertionError(method)
+    print(json.dumps({"id": request["id"], "result": result}), flush=True)
+"""
+        spawn = subprocess.Popen
+
+        def fake_proxy(command, **kwargs):
+            self.assertEqual(command[1:], ["app-server", "proxy", "--sock", str(proxy.socket)])
+            return spawn([sys.executable, "-u", "-c", fixture, THREAD], **kwargs)
+
+        with patch.object(sessions.shutil, "which", return_value=sys.executable), patch.object(
+            sessions.subprocess, "Popen", side_effect=fake_proxy
+        ):
+            result = proxy.snapshot()
+        self.assertIn(THREAD, result)
+        self.assertEqual(result[THREAD]["name"], "Título")
+        self.assertNotIn("PRIVATE", json.dumps(result))
+
+    def test_board_serves_same_snapshot_to_tray_and_browser(self):
+        monitor = board.Monitor(self.home)
+        cards = [{"id": THREAD, "status": "waiting", "title": "Verificar Android"}]
+        monitor.state = {"source": "live", "sessions": cards}
+        server = board.create_server(monitor, port=0)
+        self.addCleanup(server.server_close)
+        thread = threading.Thread(target=server.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(server.shutdown)
+        with patch.object(board, "PORT", server.server_port):
+            self.assertEqual(board.read_state(), (True, cards))
+        connection = http.client.HTTPConnection(board.HOST, server.server_port, timeout=1)
+        self.addCleanup(connection.close)
+        connection.request("GET", "/")
+        response = connection.getresponse()
+        self.assertIn("frame-ancestors 'none'", response.getheader("Content-Security-Policy"))
+        self.assertIn("Necesitan respuesta", response.read().decode())
+
+
+if __name__ == "__main__":
+    unittest.main()

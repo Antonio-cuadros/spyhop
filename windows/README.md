@@ -1,43 +1,37 @@
-# Spyhop for Windows (community preview)
+# Spyhop para Windows · Codex
 
-A side port of the Spyhop browser board for Windows. It lives only in this folder and shares no code with the macOS app: `board.py` here is a copy of `legacy/mac-browser/board.py` with Windows support added, so changes on one side do not reach the other. There is no installer and no automatic update.
+Kanban para sesiones de Codex en este equipo. El tablero usa títulos nativos y muestra si Codex está trabajando, necesita una respuesta o ha terminado un turno. La ventana se abre en un perfil de Edge propio y el icono de la bandeja muestra las solicitudes de intervención.
 
-## Get started
+## Abrir el tablero
 
-You need Windows 10 or 11, Python 3.9+ (`winget install Python.Python.3.12`), and a logged-in `claude` or `codex` CLI.
-
-```powershell
-git clone https://github.com/leeleelee3264/spyhop
-.\spyhop\windows\spyhop.cmd install
-```
-
-Or download the repository as a ZIP from GitHub, unzip it, and run `windows\spyhop.cmd install`. To update, run `git pull` (or download the ZIP again).
-
-`install` adds a **Spyhop** icon to the Start menu and the desktop. Open it like any app: the board shows in its own window, and the tray icon starts with it. `spyhop.cmd` with no option does the same without adding icons, and `spyhop.cmd uninstall` removes the icons and turns off Start at login. `spyhop.cmd doctor` explains how each session was found, or why it was not.
-
-The Spyhop window is a Microsoft Edge app window (no address bar) with a profile of its own (`%LOCALAPPDATA%\Spyhop\window`), so it does not mix with your usual Edge and shows as its own button on the taskbar. Opening Spyhop again brings the same window back instead of opening another. The board also works in any browser at `http://127.0.0.1:47613/`. Unlike the macOS app, this saves no memory: the window uses the same engine as Edge.
-
-A **tray icon** appears next to the clock, like the macOS app's menu bar icon. It shows how many sessions are waiting for you (gray when the board is off). Click it to open the small board panel; right-click it to see every session and jump to one, or to open the board window. It also restarts the board when Claude or Codex runs. Choose **Hide tray icon** at the bottom of its right-click menu to remove it; opening Spyhop brings it back. At login (Start at login) only the tray icon and the board start, no window, as on macOS.
-
-`windows/spyhop.ico` is made from the macOS app icon by `python windows/tools/make_icon.py`; run it again when that icon changes.
-
-## What works
-
-- Sessions in Windows Terminal, VS Code, PowerShell or cmd are grouped by folder and terminal. Sessions the **Claude desktop app** runs show up under `folder · Claude app`.
-- **Claude app Code tab sessions** used in the last 12 hours show up even when the app has put them to sleep, read from the app's own session records. Archived ones are left out.
-- **Codex desktop app** threads (Codex inside the ChatGPT app, or the IDE extension) used in the last 12 hours show up under `folder · Codex app`, read from Codex's `state_N.sqlite`. Only threads you started are shown.
-- **Cowork** sessions show up only when the app keeps their records on your computer (`local-agent-mode-sessions`). Recent Cowork versions keep sessions inside the Cowork virtual machine's disk, so those cannot be shown.
-- **Go to session** brings that terminal or app window to the front. It cannot pick the exact tab.
-- **End session** force-closes the AI program (Windows has no SIGTERM). The terminal tab stays. An ended session stays off the board even though the Claude or Codex app keeps its record, until you use it again (`~/.spyhop/ended.json`). On a desktop app session with no program running, End session just hides the card the same way.
-- Summaries, AI topic grouping and **Start at login** (a `Spyhop` entry under `HKCU\...\CurrentVersion\Run`) work as on macOS.
-- Not on Windows: Orca, moving sessions, and automatic updates.
-- DeepSeek reads its key from the `DEEPSEEK_API_KEY` environment variable instead of the Keychain.
-
-## Tests
+Necesitas Windows 10 u 11 y Python 3.9 o posterior. Desde la raíz del fork:
 
 ```powershell
-cd windows
-python -X utf8 -m unittest discover -s tests
+.\windows\spyhop.cmd
 ```
 
-CI runs these on `windows-latest` for every pull request that touches `windows/` (see `.github/workflows/windows.yml`). The tray icon and window focus cannot be tested there.
+- `windows\spyhop.cmd install` añade accesos directos al escritorio y a Inicio.
+- `windows\spyhop.cmd doctor` muestra el recuento local de sesiones recientes.
+- `windows\spyhop.cmd uninstall` quita los accesos directos y desactiva el inicio automático.
+- El menú de la bandeja permite abrir el panel compacto, volver al tablero, activar el inicio con Windows y salir de Spyhop.
+
+Al actualizar desde el port anterior, cierra su monitor y su icono de bandeja antes de abrir esta versión. El tablero actual usa `http://127.0.0.1:47614/`.
+
+## Títulos y estados
+
+Spyhop lee en modo de solo lectura el índice y los registros de `%USERPROFILE%\.codex`. Si tienes configurado `CODEX_HOME`, lee ese directorio. En el tablero, las sesiones en vivo se combinan con el historial local de las últimas 12 horas. Las sesiones archivadas y los subagentes identificados quedan fuera de las tarjetas principales.
+
+- **Necesitan respuesta** y **En marcha** usan los estados en vivo del App Server existente. El CLI `codex` debe estar en `PATH` y la sesión debe estar cargada en el daemon local compartido. Spyhop se conecta mediante `codex app-server proxy` y consulta únicamente metadatos de los hilos.
+- **Turno terminado** e **Interrumpida** usan los registros explícitos del último turno. «Turno terminado» indica que acabó esa respuesta.
+- **Sin verificar** indica que el registro no permite conocer el estado actual. Si Codex Desktop o una CLI usa un App Server independiente, sus conversaciones siguen apareciendo a partir del historial local y sus solicitudes en vivo se atienden desde el cliente original.
+
+## Privacidad
+
+Spyhop conserva en memoria los metadatos usados por el tablero. El servidor escucha exclusivamente en la interfaz de loopback y su API es de lectura. Los títulos salen de Codex y la aplicación usa solo los eventos de ciclo de vida de los turnos para interpretar el historial. Los mensajes, respuestas y argumentos de las herramientas quedan fuera de la API. El tablero funciona sin claves de modelos ni resúmenes externos.
+
+## Pruebas
+
+```powershell
+cd windows\tests
+python -X utf8 -m unittest test_codex_kanban test_app_sessions test_windows
+```

@@ -1,0 +1,99 @@
+"use strict";
+
+const lanes = {
+    waiting: "waiting",
+    working: "working",
+    finished: "finished",
+    error: "problems",
+    interrupted: "problems",
+    idle: "unverified",
+    unknown: "unverified",
+};
+const labels = {
+    approval: "Espera aprobación",
+    input: "Espera una respuesta",
+    error: "Error de ejecución",
+    interrupted: "Turno interrumpido",
+    idle: "Sesión inactiva",
+    open: "Turno abierto · estado sin verificar",
+    unavailable: "Estado sin verificar",
+};
+const sources = {
+    starting: "Leyendo sesiones locales…",
+    live: "Codex en vivo · historial reciente",
+    local: "Historial local · sin conexión al App Server",
+    unavailable: "No se pudieron leer las sesiones locales",
+};
+const clock = new Intl.DateTimeFormat("es", { dateStyle: "short", timeStyle: "short" });
+const source = document.getElementById("source");
+const sections = [...document.querySelectorAll("main section, main details")];
+
+if (location.pathname === "/panel") {
+    document.title = "Spyhop panel";
+    document.body.classList.add("panel");
+}
+
+function node(tag, value) {
+    const element = document.createElement(tag);
+    element.textContent = value;
+    return element;
+}
+
+function card(session) {
+    const element = document.createElement("article");
+    element.append(node("h3", session.title));
+    const reason = labels[session.evidence] || labels[session.status];
+    if (reason) {
+        const detail = node("p", reason);
+        detail.className = "reason";
+        element.append(detail);
+    }
+    const when = session.updated ? clock.format(new Date(session.updated * 1000)) : "";
+    const summary = [session.project, when].filter(Boolean).join(" · ");
+    if (summary) {
+        element.append(node("p", summary));
+    }
+    return element;
+}
+
+function render(state) {
+    const label = sources[state.source];
+    if (source.textContent !== label) {
+        source.textContent = label;
+    }
+    for (const section of sections) {
+        const sessions = state.sessions.filter(session => lanes[session.status] === section.id);
+        section.querySelector("span").textContent = sessions.length;
+        const target = section.querySelector(".cards");
+        if (sessions.length) {
+            target.replaceChildren(...sessions.map(card));
+        } else {
+            const empty = node("p", "Ninguna");
+            empty.className = "empty";
+            target.replaceChildren(empty);
+        }
+    }
+}
+
+let previous = "";
+async function refresh() {
+    try {
+        const response = await fetch("/state.json", { cache: "no-store" });
+        if (!response.ok) {
+            throw new Error("Estado no disponible");
+        }
+        const data = await response.text();
+        if (data !== previous) {
+            render(JSON.parse(data));
+            previous = data;
+        }
+    } catch {
+        if (previous !== "offline") {
+            render({ source: "unavailable", sessions: [] });
+            previous = "offline";
+        }
+    } finally {
+        setTimeout(refresh, 3000);
+    }
+}
+refresh();

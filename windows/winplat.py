@@ -521,9 +521,9 @@ u32.PostMessageW.argtypes = [W.HWND, W.UINT, W.WPARAM, W.LPARAM]
 u32.AllowSetForegroundWindow.argtypes = [W.DWORD]
 
 
-def ask_tray_to_open_board():
+def ask_tray_to_open_board(window_class=TRAY_CLASS):
     """떠 있는 트레이에게 보드 창을 열라고 전한다. 트레이가 없으면 False."""
-    hwnd = u32.FindWindowW(TRAY_CLASS, None)
+    hwnd = u32.FindWindowW(window_class, None)
     if not hwnd:
         return False
     u32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY: 방금 사용자가 누른 쪽이 앞으로 가져오기 권한을 넘겨준다

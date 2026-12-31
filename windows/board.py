@@ -4342,4 +4342,7 @@ if(document.getElementById('grouping'))setTimeout(live,2500);
 </body></html>'''
 
 if __name__ == '__main__':
-    main(sys.argv)
+    # Old Windows shortcuts can still point here after updating.
+    from codex_board import main as windows_board_main
+
+    windows_board_main(sys.argv[1:])
