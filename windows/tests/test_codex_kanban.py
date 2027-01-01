@@ -8,7 +8,7 @@ import tempfile
 import threading
 import unittest
 from datetime import datetime, timezone
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -73,6 +73,71 @@ class CodexKanbanTest(unittest.TestCase):
         with self.path.open("a", encoding="utf-8") as file:
             file.write(json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}}) + "\n")
         self.assertEqual(self.local.snapshot({}, NOW + 21)[0]["status"], "finished")
+
+    def test_windows_path_comparison_accepts_extended_drive_and_unc_paths(self):
+        for root, extended in (
+            (r"C:\Codex\sessions", r"\\?\C:\Codex\sessions"),
+            (r"\\server\share\Codex\sessions", r"\\?\unc\server\share\Codex\sessions"),
+        ):
+            with self.subTest(root=root):
+                normal = PureWindowsPath(root)
+                prefixed = PureWindowsPath(extended)
+                self.assertEqual(sessions.comparison_path(prefixed), normal)
+                self.assertTrue(sessions.comparison_path(prefixed / "rollout.jsonl").is_relative_to(normal))
+                outside = prefixed.with_name("sessions-other") / "rollout.jsonl"
+                self.assertFalse(sessions.comparison_path(outside).is_relative_to(normal))
+
+    def test_indexed_rollouts_distinguish_an_old_start_from_a_recent_completion(self):
+        finished = self.path.with_name(f"rollout-{OTHER}.jsonl")
+
+        def indexed_path(path):
+            return (sessions.WINDOWS_EXTENDED_PREFIX if os.name == "nt" else "") + str(path.resolve())
+
+        def write_rollout(path, event, size, trailing=b""):
+            record = json.dumps({"type": "event_msg", "payload": event}).encode() + b"\r\n"
+            prefix, suffix = b'{"type":"response_item","payload":{"text":"', b'"}}\r\n'
+            filler = b"x" * (size - len(record) - len(prefix) - len(suffix) - len(trailing))
+            path.write_bytes(record + prefix + filler + suffix + trailing)
+
+        context = b'{"type":"turn_context","payload":{"model":"gpt-recent","effort":"high"}}\r\n'
+        write_rollout(self.path, {"type": "task_started", "turn_id": "A", "started_at": NOW - 30},
+                      2_883_559, trailing=context)
+        write_rollout(finished, {"type": "task_complete", "turn_id": "B"}, 1_415)
+        self.index(indexed_path(self.path))
+        db = sqlite3.connect(self.home / "state_5.sqlite")
+        try:
+            db.execute("UPDATE threads SET source = ?, rollout_path = ? WHERE id = ?",
+                       ("cli", indexed_path(finished), OTHER))
+            db.commit()
+        finally:
+            db.close()
+
+        # A single Codex process holds both rollouts.
+        def holders(paths):
+            return {path: [NOW - 120] for path in paths}
+
+        with patch.object(sessions, "rollout_processes", side_effect=holders) as probe:
+            cards = {card["id"]: card for card in self.local.snapshot({}, NOW)}
+        self.assertEqual((cards[THREAD]["status"], cards[THREAD]["evidence"]), ("working", "local_process"))
+        self.assertEqual((cards[THREAD]["model"], cards[THREAD]["effort"]), ("gpt-recent", "high"))
+        self.assertEqual((cards[OTHER]["status"], cards[OTHER]["evidence"]), ("finished", "recorded"))
+        (probed_path,) = probe.call_args.args[0]
+        self.assertTrue(probed_path.samefile(self.path))
+
+        outside = self.home / "sessions-other" / self.path.name
+        outside.parent.mkdir()
+        outside.touch()
+        self.assertIsNone(self.local.evidence(indexed_path(outside), THREAD))
+
+    def test_lifecycle_record_spanning_blocks_requires_a_line_ending(self):
+        self.write({"type": "task_started", "turn_id": "A", "started_at": NOW})
+        with self.path.open("ab") as file:
+            file.write(b'{"type":"event_msg","payload":{"type":"task_complete","turn_id":"A"}}')
+        with patch.object(sessions, "TAIL_BYTES", 17):
+            self.assertEqual(sessions.rollout_status(self.path).status, "open")
+            with self.path.open("ab") as file:
+                file.write(b"\r\n")
+            self.assertEqual(sessions.rollout_status(self.path).status, "finished")
 
     def test_durable_evidence_does_not_infer_work_or_wait(self):
         self.write({"type": "task_started", "turn_id": "B"},

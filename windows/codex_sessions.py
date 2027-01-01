@@ -11,13 +11,28 @@ import sys
 import threading
 import time
 from datetime import datetime
-from pathlib import Path
-from typing import NamedTuple
+from pathlib import Path, PureWindowsPath
+from typing import NamedTuple, Optional
 
 
 RECENT_SECONDS = 12 * 60 * 60
 TAIL_BYTES = 2 * 1024 * 1024
 THREAD_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
+WINDOWS_EXTENDED_PREFIX = "\\\\?\\"
+WINDOWS_EXTENDED_UNC = WINDOWS_EXTENDED_PREFIX + "UNC\\"
+
+
+def comparison_path(path):
+    """Compare resolved Windows paths without changing how they are opened."""
+    if isinstance(path, PureWindowsPath):
+        value = str(path)
+        if value[:len(WINDOWS_EXTENDED_UNC)].upper() == WINDOWS_EXTENDED_UNC:
+            return PureWindowsPath("\\\\" + value[len(WINDOWS_EXTENDED_UNC):])
+        if path.drive.startswith(WINDOWS_EXTENDED_PREFIX) and re.fullmatch(
+            r"[A-Za-z]:", path.drive[len(WINDOWS_EXTENDED_PREFIX):]
+        ):
+            return PureWindowsPath(value[len(WINDOWS_EXTENDED_PREFIX):])
+    return path
 
 
 def object_json(raw):
@@ -61,7 +76,7 @@ class RolloutTurn(NamedTuple):
     started_at: float = 0
     model: str = ""
     effort: str = ""
-    fast: bool = False
+    fast: Optional[bool] = None
 
 
 def fast_tier(value):
@@ -83,19 +98,39 @@ def turn_started_at(event, record):
     return 0
 
 
-def rollout_status(path, thread_id=None):
-    """Read lifecycle and model settings from complete rollout records."""
-    try:
-        with path.open("rb") as stream:
-            end = stream.seek(0, os.SEEK_END)
-            start = max(0, end - TAIL_BYTES)
-            stream.seek(start)
-            raw = stream.read(TAIL_BYTES)
-    except OSError:
-        return None
-    lines = raw.split(b"\n")
+def rollout_blocks(stream):
+    """Yield blocks newest first, keeping complete JSONL lines in file order within each block."""
+    end = stream.seek(0, os.SEEK_END)
+    discard_tail = True
+    fragments = []
+    while end:
+        start = max(0, end - TAIL_BYTES)
+        size = end - start
+        stream.seek(start)
+        block = stream.read(size)
+        if len(block) != size:
+            raise OSError("Rollout changed while reading")
+        end = start
+        lines = block.split(b"\n")
+        if len(lines) == 1:
+            if not discard_tail:
+                fragments.append(block)
+                if not start:
+                    yield [b"".join(reversed(fragments))]
+            continue
+        if discard_tail:
+            lines.pop()
+            discard_tail = False
+        elif fragments:
+            fragments.append(lines[-1])
+            lines[-1] = b"".join(reversed(fragments))
+        fragments = [lines.pop(0)] if start else []
+        yield lines
+
+
+def rollout_block_status(lines, thread_id):
     turn, state = None, RolloutTurn()
-    for line in lines[bool(start):-1]:
+    for line in lines:
         if not any(marker in line for marker in (b"task_", b"turn_", b"thread_settings_applied")):
             continue
         record = object_json(line)
@@ -129,7 +164,26 @@ def rollout_status(path, thread_id=None):
                 state = state._replace(status="error" if event.get("error") else "finished", started_at=0)
             elif kind == "turn_aborted":
                 state = state._replace(status="interrupted", started_at=0)
-    return state if state != RolloutTurn() else None
+    return state
+
+
+def rollout_status(path, thread_id=None):
+    """Read older blocks only when the recent records lack a turn status."""
+    latest = RolloutTurn()
+    try:
+        with path.open("rb") as stream:
+            for lines in rollout_blocks(stream):
+                block = rollout_block_status(lines, thread_id)
+                latest = block._replace(
+                    model=latest.model or block.model,
+                    effort=latest.effort if latest.model else block.effort,
+                    fast=latest.fast if latest.fast is not None else block.fast,
+                )
+                if latest.status:
+                    break
+    except OSError:
+        return None
+    return latest if latest != RolloutTurn() else None
 
 
 def rollout_processes(paths):
@@ -144,6 +198,7 @@ class LocalSessions:
     def __init__(self, home):
         self.home = Path(home).expanduser().resolve()
         self.sessions_dir = self.home / "sessions"
+        self.sessions_boundary = comparison_path(self.sessions_dir)
         self.title_version = None
         self.titles = {}
         self.rollouts = {}
@@ -210,7 +265,9 @@ class LocalSessions:
                 continue
             try:
                 updated = path.stat().st_mtime
-                if updated < now - RECENT_SECONDS or not path.resolve().is_relative_to(self.sessions_dir):
+                if updated < now - RECENT_SECONDS or not comparison_path(path.resolve()).is_relative_to(
+                    self.sessions_boundary
+                ):
                     continue
                 with path.open("rb") as stream:
                     header = object_json(stream.readline(TAIL_BYTES))
@@ -235,7 +292,7 @@ class LocalSessions:
             if not path.is_absolute():
                 path = self.home / path
             path = path.resolve()
-            if (not path.is_relative_to(self.sessions_dir) or not path.name.startswith("rollout-")
+            if (not comparison_path(path).is_relative_to(self.sessions_boundary) or not path.name.startswith("rollout-")
                     or not path.name.endswith(thread_id + ".jsonl")):
                 return None
             stat = path.stat()

@@ -86,6 +86,8 @@ class WinPlatTest(unittest.TestCase):
             (other.pid, os.getpid(), "python.exe"),
         ]), patch.object(W, "exe_path", return_value=r"C:\Codex\codex-x86_64-pc-windows-msvc.exe"):
             self.assertEqual(W.codex_rollout_processes([path]), {path: [W.start_time(codex.pid)]})
+            extended = Path("\\\\?\\" + str(path.resolve()))
+            self.assertEqual(W.codex_rollout_processes([extended]), {extended: [W.start_time(codex.pid)]})
             codex.kill()
             codex.wait(timeout=5)
             self.assertEqual(W.codex_rollout_processes([path]), {})
