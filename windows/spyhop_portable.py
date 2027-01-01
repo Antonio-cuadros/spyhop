@@ -68,14 +68,14 @@ class SmokeApi(BoardApi):
         self._opened_thread = None
         self._monitor.state = {"source": "local", "localConnection": "socket_missing", "sessions": [{
             "id": self.LOCAL_THREAD, "title": "Spyhop smoke local", "status": "working",
-            "evidence": "local_process",
+            "evidence": "local_process", "model": "gpt-local", "effort": "high", "fast": True,
         }, {
             "id": "034ae654-8270-7ee1-9af7-2ed54c221549", "title": "Spyhop smoke unverified",
             "status": "unknown", "evidence": "local_log_missing",
         }]}
         self._monitor.cloud_state = ("connected", [{
             "id": "cloud", "title": "Spyhop smoke cloud", "status": "waiting",
-            "origin": "cloud", "evidence": "input",
+            "origin": "cloud", "evidence": "input", "model": "gpt-cloud", "effort": "medium",
         }, {
             "id": "cloud-idle", "title": "Spyhop smoke idle", "status": "idle",
             "origin": "cloud", "evidence": "runtime",
@@ -109,6 +109,10 @@ class SmokeApi(BoardApi):
                 const localLink = document.querySelector('#working article a');
                 const chatLink = localLink?.getAttribute('href');
                 const cloudLink = document.querySelector('#waiting article a') !== null;
+                const localModel = document.querySelector('#working .model-settings')?.textContent;
+                const cloudModel = document.querySelector('#waiting .model-settings')?.textContent;
+                const localFast = document.querySelector('#working .fast-mode')?.getAttribute('aria-label');
+                const cloudFast = Boolean(document.querySelector('#waiting .fast-mode'));
                 const idle = document.querySelector('#idle article h3')?.textContent;
                 const unverified = document.querySelector('#unverified article .reason')?.textContent;
                 const bounds = localLink?.closest('article').getBoundingClientRect();
@@ -129,7 +133,7 @@ class SmokeApi(BoardApi):
                         if (!source.textContent.includes('Nube: tiempo de espera agotado')) return;
                         clearInterval(diagnosed);
                         api.capture({local, cloud, evidence, chatLink, cloudLink, cardClick, idle, unverified,
-                                     status: source.textContent,
+                                     localModel, cloudModel, localFast, cloudFast, status: source.textContent,
                                      origin: location.protocol, wasEnabled, disabled});
                     }, 100);
                 }, 100);
@@ -147,6 +151,10 @@ class SmokeApi(BoardApi):
             and report.get("cardClick") is True
             and report.get("idle") == "Spyhop smoke idle"
             and report.get("unverified") == "Registro local no disponible"
+            and report.get("localModel") == "gpt-local · Esfuerzo alto⚡"
+            and report.get("cloudModel") == "gpt-cloud · Esfuerzo medio"
+            and report.get("localFast") == "Modo rápido"
+            and report.get("cloudFast") is False
             and self._opened_thread == self.LOCAL_THREAD
             and report.get("status") == "Historial local · sin App Server compartido · Nube: tiempo de espera agotado"
             and report.get("origin") in ("about:", "data:")

@@ -195,6 +195,8 @@ class CloudSessions:
                 "project": text(re.split(r"[/\\]", thread.cwd.rstrip("/\\"))[-1]),
                 "status": status,
                 "evidence": evidence,
+                "model": text(thread.model),
+                "effort": text(thread.reasoning_effort),
                 "updated": timestamp(thread.updated_at),
                 "origin": "cloud",
             })

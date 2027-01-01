@@ -57,8 +57,15 @@ def timestamp(seconds, milliseconds=None):
 
 
 class RolloutTurn(NamedTuple):
-    status: str
+    status: str = ""
     started_at: float = 0
+    model: str = ""
+    effort: str = ""
+    fast: bool = False
+
+
+def fast_tier(value):
+    return text(value).lower() in ("priority", "fast", "ultrafast")
 
 
 def turn_started_at(event, record):
@@ -76,8 +83,8 @@ def turn_started_at(event, record):
     return 0
 
 
-def rollout_status(path):
-    """Use complete lifecycle records and keep the open turn's start time."""
+def rollout_status(path, thread_id=None):
+    """Read lifecycle and model settings from complete rollout records."""
     try:
         with path.open("rb") as stream:
             end = stream.seek(0, os.SEEK_END)
@@ -87,25 +94,42 @@ def rollout_status(path):
     except OSError:
         return None
     lines = raw.split(b"\n")
-    turn, state = None, None
+    turn, state = None, RolloutTurn()
     for line in lines[bool(start):-1]:
-        if not any(marker in line for marker in (b"task_", b"turn_")):
+        if not any(marker in line for marker in (b"task_", b"turn_", b"thread_settings_applied")):
             continue
         record = object_json(line)
         event = record.get("payload")
-        if record.get("type") != "event_msg" or not isinstance(event, dict):
+        if not isinstance(event, dict):
+            continue
+        record_type = record.get("type")
+        if record_type == "turn_context":
+            state = state._replace(model=text(event.get("model")), effort=text(event.get("effort")))
+            if "service_tier" in event:
+                state = state._replace(fast=fast_tier(event["service_tier"]))
+            continue
+        if record_type != "event_msg":
             continue
         kind = event.get("type")
+        if kind == "thread_settings_applied":
+            owner, settings = event.get("thread_id"), event.get("thread_settings")
+            if isinstance(settings, dict) and (not owner or owner == thread_id):
+                state = state._replace(
+                    model=text(settings.get("model")),
+                    effort=text(settings.get("reasoning_effort")),
+                    fast=fast_tier(settings.get("service_tier")),
+                )
+            continue
         turn_id = event.get("turn_id")
         if kind in ("task_started", "turn_started"):
             turn = turn_id
-            state = RolloutTurn("open", turn_started_at(event, record))
+            state = state._replace(status="open", started_at=turn_started_at(event, record))
         elif not (turn and turn_id and turn != turn_id):
             if kind in ("task_complete", "turn_complete"):
-                state = RolloutTurn("error" if event.get("error") else "finished")
+                state = state._replace(status="error" if event.get("error") else "finished", started_at=0)
             elif kind == "turn_aborted":
-                state = RolloutTurn("interrupted")
-    return state
+                state = state._replace(status="interrupted", started_at=0)
+    return state if state != RolloutTurn() else None
 
 
 def rollout_processes(paths):
@@ -160,7 +184,8 @@ class LocalSessions:
                 cols = {row["name"] for row in connection.execute("PRAGMA table_info(threads)")}
                 if not {"id", "updated_at", "archived"}.issubset(cols):
                     return None
-                fields = ("id", "title", "cwd", "source", "rollout_path", "updated_at", "updated_at_ms")
+                fields = ("id", "title", "cwd", "source", "rollout_path", "updated_at", "updated_at_ms",
+                          "model", "reasoning_effort")
                 select = ", ".join(field if field in cols else "NULL AS " + field for field in fields)
                 order = "COALESCE(NULLIF(updated_at_ms, 0), updated_at * 1000)" if "updated_at_ms" in cols else "updated_at"
                 return [
@@ -219,7 +244,7 @@ class LocalSessions:
         version = (stat.st_size, stat.st_mtime_ns)
         old = self.statuses.get(thread_id)
         if not old or old[:2] != (path, version):
-            old = (path, version, rollout_status(path))
+            old = (path, version, rollout_status(path, thread_id))
             self.statuses[thread_id] = old
         return path, old[2]
 
@@ -257,7 +282,7 @@ class LocalSessions:
             if status == "unknown":
                 if log is None:
                     evidence = "local_log_missing"
-                elif recorded is None:
+                elif not recorded or not recorded.status:
                     evidence = "local_turn_missing"
                 elif recorded.status == "open" and not recorded.started_at:
                     evidence = "local_start_missing"
@@ -269,12 +294,21 @@ class LocalSessions:
                 or thread_title(stored.get("title"), thread_id)
                 or untitled(thread_id)
             )
+            if text(runtime.get("model")):
+                model, effort = text(runtime["model"]), text(runtime.get("reasoningEffort"))
+            elif recorded and recorded.model:
+                model, effort = recorded.model, recorded.effort
+            else:
+                model, effort = text(stored.get("model")), text(stored.get("reasoning_effort"))
             card = {
                 "id": thread_id,
                 "title": title,
                 "project": project,
                 "status": status,
                 "evidence": evidence,
+                "model": model,
+                "effort": effort,
+                "fast": bool(recorded and recorded.fast),
                 "updated": max(timestamp(runtime.get("updatedAt")),
                                timestamp(stored.get("updated_at"), stored.get("updated_at_ms"))),
             }
@@ -419,7 +453,8 @@ class LiveCodex:
                 thread_id = thread.get("id")
                 if isinstance(thread_id, str) and THREAD_ID.fullmatch(thread_id):
                     # Ignore previews and any message content returned by Codex.
-                    keys = ("name", "status", "cwd", "path", "updatedAt", "source", "parentThreadId")
+                    keys = ("name", "status", "cwd", "path", "updatedAt", "source", "parentThreadId",
+                            "model", "reasoningEffort")
                     threads[thread_id] = {key: thread.get(key) for key in keys}
             self.reason = None
             return threads

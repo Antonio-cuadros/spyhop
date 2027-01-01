@@ -27,8 +27,10 @@ message Threads {
 message Thread {
   string cwd = 6;
   string id = 14;
+  string model = 15;
   string name = 17;
   string parent_thread_id = 19;
+  string reasoning_effort = 23;
   SessionSource source = 28;
   ThreadStatus status = 29;
   int64 updated_at = 32;

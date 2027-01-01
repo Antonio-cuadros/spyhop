@@ -24,6 +24,10 @@ const labels = {
     cloud_status_unknown: "Codex Cloud no informó un estado reconocido",
     unavailable: "Estado sin verificar",
 };
+const effortLabels = new Map([
+    ["none", "ninguno"], ["minimal", "mínimo"], ["low", "bajo"],
+    ["medium", "medio"], ["high", "alto"], ["xhigh", "muy alto"], ["ultra", "ultra"],
+]);
 const sources = {
     starting: "Leyendo sesiones locales…",
     live: "Codex en vivo · historial reciente",
@@ -91,6 +95,20 @@ function card(session) {
         heading.replaceChildren(link);
     }
     element.append(heading);
+    if (session.model || session.effort || session.fast === true) {
+        const effort = session.effort && `Esfuerzo ${effortLabels.get(session.effort) || session.effort}`;
+        const settings = node("p", [session.model, effort].filter(Boolean).join(" · "));
+        settings.className = "model-settings";
+        if (session.fast === true) {
+            const fast = node("span", "⚡");
+            fast.className = "fast-mode";
+            fast.setAttribute("role", "img");
+            fast.setAttribute("aria-label", "Modo rápido");
+            fast.title = "Modo rápido";
+            settings.append(fast);
+        }
+        element.append(settings);
+    }
     const reason = labels[session.evidence] || labels[session.status];
     if (reason) {
         const detail = node("p", reason);

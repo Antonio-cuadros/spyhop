@@ -76,6 +76,8 @@ class CloudTest(unittest.TestCase):
         requested = []
         old = active(THREAD, (1,))
         old.updated_at = NOW - 7 * 86400
+        old.model = "gpt-cloud"
+        old.reasoning_effort = "high"
         shadow = active("034ae654-8270-7ee1-9af7-2ed54c221550", (2,))
         shadow.source.sub_agent.SetInParent()
         done = wire.Thread(id=OTHER, name="APK terminada", updated_at=NOW)
@@ -108,6 +110,8 @@ class CloudTest(unittest.TestCase):
             (THREAD, "waiting", "approval", "cloud"), (OTHER, "finished", "recorded", "cloud"),
         ])
         self.assertNotIn("PRIVATE", json.dumps(cards))
+        self.assertEqual((cards[0]["model"], cards[0]["effort"]), ("gpt-cloud", "high"))
+        self.assertFalse(cards[0].get("fast", False))
 
     def test_auth_failure_does_not_leave_cloud_activity(self):
         self.login()

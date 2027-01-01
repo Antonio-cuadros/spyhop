@@ -121,6 +121,42 @@ class CodexKanbanTest(unittest.TestCase):
         self.path.write_text(json.dumps(event) + "\n", encoding="utf-8")
         self.assertEqual(sessions.rollout_status(self.path).started_at, start)
 
+    def test_model_effort_and_fast_mode_follow_the_chat_settings(self):
+        self.index()
+        context = {"type": "turn_context", "payload": {"model": "gpt-old", "effort": "low"}}
+        self.path.write_text(json.dumps(context) + "\n", encoding="utf-8")
+        card = self.local.snapshot({}, NOW)[0]
+        self.assertEqual((card["model"], card["effort"], card["fast"]), ("gpt-old", "low", False))
+
+        def append_settings(owner, **settings):
+            event = {"type": "thread_settings_applied", "thread_id": owner, "thread_settings": settings}
+            with self.path.open("a", encoding="utf-8") as file:
+                file.write(json.dumps({"type": "event_msg", "payload": event}) + "\n")
+
+        append_settings(THREAD, model="gpt-fast", reasoning_effort="high", service_tier="priority")
+        append_settings(OTHER, model="gpt-other", reasoning_effort="ultra")
+        card = self.local.snapshot({}, NOW)[0]
+        self.assertEqual((card["model"], card["effort"], card["fast"]), ("gpt-fast", "high", True))
+
+        append_settings(THREAD, model="gpt-standard", reasoning_effort="medium")
+        live = {THREAD: {"model": "gpt-live", "reasoningEffort": "xhigh"}}
+        card = self.local.snapshot(live, NOW)[0]
+        self.assertEqual((card["model"], card["effort"], card["fast"]), ("gpt-live", "xhigh", False))
+
+    def test_reads_model_and_effort_from_the_index_without_turn_context(self):
+        self.index()
+        db = sqlite3.connect(self.home / "state_5.sqlite")
+        try:
+            db.execute("ALTER TABLE threads ADD COLUMN model TEXT")
+            db.execute("ALTER TABLE threads ADD COLUMN reasoning_effort TEXT")
+            db.execute("UPDATE threads SET model = ?, reasoning_effort = ? WHERE id = ?",
+                       ("gpt-index", "high", THREAD))
+            db.commit()
+        finally:
+            db.close()
+        card = self.local.snapshot({}, NOW)[0]
+        self.assertEqual((card["model"], card["effort"], card["fast"]), ("gpt-index", "high", False))
+
     def test_live_status_supersedes_last_completed_turn(self):
         self.index()
         self.write({"type": "task_complete"})

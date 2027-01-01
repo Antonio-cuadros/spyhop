@@ -43,6 +43,7 @@ Spyhop lee en modo de solo lectura el índice y los registros de `%USERPROFILE%\
 - **Turno terminado** e **Interrumpida** usan los registros explícitos del último turno. «Turno terminado» indica que acabó esa respuesta.
 - **Inactivas** recoge las sesiones que Codex identifica como inactivas. **Sin verificar** muestra los chats para los que Spyhop no dispone de un estado confirmado y explica qué señal falta en cada tarjeta. Si Codex Desktop o una CLI usa un App Server independiente, sus solicitudes en vivo se atienden desde el cliente original.
 - **Sin título** aparece cuando Codex no proporciona un nombre descriptivo. Si el mismo chat de Cloud tiene un nombre en el historial local, Spyhop lo usa.
+- Cada tarjeta muestra el modelo y el esfuerzo de razonamiento que Codex comunica o guarda en el historial. El rayo identifica un ajuste rápido confirmado por el registro del hilo. El listado de Codex Cloud proporciona modelo y esfuerzo cuando están disponibles.
 
 ## Codex Cloud
 
