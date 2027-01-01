@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from codex_cloud import POLL_SECONDS, CloudSessions
-from codex_sessions import LiveCodex, LocalSessions, object_json
+from codex_sessions import LiveCodex, LocalSessions, object_json, untitled
 
 
 HOST = "127.0.0.1"
@@ -101,7 +101,12 @@ class Monitor:
         threads = {session["id"]: session for session in local["sessions"]}
         for session in cloud:
             thread_id = session["id"]
-            threads[thread_id] = {**session, "hasLocalChat": True} if thread_id in threads else session
+            local_chat = threads.get(thread_id)
+            if local_chat is not None:
+                session = {**session, "hasLocalChat": True}
+                if session.get("title") == untitled(thread_id) and local_chat.get("title"):
+                    session["title"] = local_chat["title"]
+            threads[thread_id] = session
         return {
             "source": local["source"],
             "localConnection": local.get("localConnection"),

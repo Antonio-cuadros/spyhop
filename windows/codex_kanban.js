@@ -6,7 +6,7 @@ const lanes = {
     finished: "finished",
     error: "problems",
     interrupted: "problems",
-    idle: "unverified",
+    idle: "idle",
     unknown: "unverified",
 };
 const labels = {
@@ -15,8 +15,13 @@ const labels = {
     error: "Error de ejecución",
     interrupted: "Turno interrumpido",
     idle: "Sesión inactiva",
-    open: "Turno abierto · estado sin verificar",
+    open: "Turno abierto · actividad sin confirmar",
     local_process: "Turno abierto · proceso activo",
+    local_log_missing: "Registro local no disponible",
+    local_turn_missing: "El registro no contiene un estado de turno legible",
+    local_start_missing: "Turno abierto · hora de inicio no disponible",
+    cloud_not_loaded: "Sesión no cargada en Codex Cloud",
+    cloud_status_unknown: "Codex Cloud no informó un estado reconocido",
     unavailable: "Estado sin verificar",
 };
 const sources = {

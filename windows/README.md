@@ -41,7 +41,8 @@ Spyhop lee en modo de solo lectura el índice y los registros de `%USERPROFILE%\
 - **Necesitan respuesta** y **En marcha** usan los estados en vivo del App Server existente cuando están disponibles. El CLI `codex` debe estar en `PATH` y la sesión debe estar cargada en el daemon local compartido. Spyhop se conecta mediante `codex app-server proxy` y consulta únicamente metadatos de los hilos.
 - **Turno abierto · proceso activo** aparece en **En marcha** si hay un turno abierto en el historial y un proceso de Codex de Windows que ya existía cuando empezó el turno sigue teniendo el registro abierto. Las solicitudes de aprobación o respuesta se detectan a través del App Server.
 - **Turno terminado** e **Interrumpida** usan los registros explícitos del último turno. «Turno terminado» indica que acabó esa respuesta.
-- **Sin verificar** indica que el registro no permite conocer el estado actual. Si Codex Desktop o una CLI usa un App Server independiente, sus conversaciones siguen apareciendo a partir del historial local y sus solicitudes en vivo se atienden desde el cliente original.
+- **Inactivas** recoge las sesiones que Codex identifica como inactivas. **Sin verificar** muestra los chats para los que Spyhop no dispone de un estado confirmado y explica qué señal falta en cada tarjeta. Si Codex Desktop o una CLI usa un App Server independiente, sus solicitudes en vivo se atienden desde el cliente original.
+- **Sin título** aparece cuando Codex no proporciona un nombre descriptivo. Si el mismo chat de Cloud tiene un nombre en el historial local, Spyhop lo usa.
 
 ## Codex Cloud
 

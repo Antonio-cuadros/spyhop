@@ -1,5 +1,6 @@
 import http.client
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -58,6 +59,21 @@ class CodexKanbanTest(unittest.TestCase):
         self.assertEqual([(c["title"], c["project"], c["status"]) for c in cards],
                          [("Pruebas de Android", "Android", "finished")])
         self.assertNotIn("PRIVATE", json.dumps(cards))
+
+    def test_recovers_relocated_rollout_and_explains_missing_evidence(self):
+        self.index()
+        card = self.local.snapshot({}, NOW)[0]
+        self.assertEqual((card["status"], card["evidence"]), ("unknown", "local_log_missing"))
+        with sqlite3.connect(self.home / "state_5.sqlite") as db:
+            db.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(self.path) + ".old", THREAD))
+        meta = {"type": "session_meta", "payload": {"id": THREAD}}
+        self.path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
+        os.utime(self.path, (NOW, NOW))
+        card = self.local.snapshot({}, NOW + 21)[0]
+        self.assertEqual((card["status"], card["evidence"]), ("unknown", "local_turn_missing"))
+        with self.path.open("a", encoding="utf-8") as file:
+            file.write(json.dumps({"type": "event_msg", "payload": {"type": "task_complete"}}) + "\n")
+        self.assertEqual(self.local.snapshot({}, NOW + 21)[0]["status"], "finished")
 
     def test_durable_evidence_does_not_infer_work_or_wait(self):
         self.write({"type": "task_started", "turn_id": "B"},

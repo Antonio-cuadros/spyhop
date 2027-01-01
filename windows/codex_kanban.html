@@ -60,7 +60,7 @@
   details { margin-top: 12px }
   summary { display: list-item; cursor: pointer; font-weight: 600 }
   summary span { float: right; color: var(--dim) }
-  #unverified .cards { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); margin-top: 8px }
+  details .cards { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); margin-top: 8px }
   .panel { padding: 10px }
   .panel header { margin: -10px -10px 0; padding: 10px }
   .panel header a { display: inline }
@@ -97,8 +97,12 @@
       <div class="cards"></div>
     </section>
   </div>
+  <details id="idle">
+    <summary>Inactivas <span>0</span></summary>
+    <div class="cards"></div>
+  </details>
   <details id="unverified">
-    <summary>Inactivas o sin verificar <span>0</span></summary>
+    <summary>Sin verificar <span>0</span></summary>
     <div class="cards"></div>
   </details>
 </main>

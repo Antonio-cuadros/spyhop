@@ -69,10 +69,16 @@ class SmokeApi(BoardApi):
         self._monitor.state = {"source": "local", "localConnection": "socket_missing", "sessions": [{
             "id": self.LOCAL_THREAD, "title": "Spyhop smoke local", "status": "working",
             "evidence": "local_process",
+        }, {
+            "id": "034ae654-8270-7ee1-9af7-2ed54c221549", "title": "Spyhop smoke unverified",
+            "status": "unknown", "evidence": "local_log_missing",
         }]}
         self._monitor.cloud_state = ("connected", [{
             "id": "cloud", "title": "Spyhop smoke cloud", "status": "waiting",
             "origin": "cloud", "evidence": "input",
+        }, {
+            "id": "cloud-idle", "title": "Spyhop smoke idle", "status": "idle",
+            "origin": "cloud", "evidence": "runtime",
         }])
 
     def capture(self, report):
@@ -103,6 +109,8 @@ class SmokeApi(BoardApi):
                 const localLink = document.querySelector('#working article a');
                 const chatLink = localLink?.getAttribute('href');
                 const cloudLink = document.querySelector('#waiting article a') !== null;
+                const idle = document.querySelector('#idle article h3')?.textContent;
+                const unverified = document.querySelector('#unverified article .reason')?.textContent;
                 const bounds = localLink?.closest('article').getBoundingClientRect();
                 const target = bounds && document.elementFromPoint(bounds.right - 5, bounds.bottom - 5);
                 const cardClick = Boolean(target && target === localLink);
@@ -120,7 +128,7 @@ class SmokeApi(BoardApi):
                     const diagnosed = setInterval(() => {
                         if (!source.textContent.includes('Nube: tiempo de espera agotado')) return;
                         clearInterval(diagnosed);
-                        api.capture({local, cloud, evidence, chatLink, cloudLink, cardClick,
+                        api.capture({local, cloud, evidence, chatLink, cloudLink, cardClick, idle, unverified,
                                      status: source.textContent,
                                      origin: location.protocol, wasEnabled, disabled});
                     }, 100);
@@ -137,6 +145,8 @@ class SmokeApi(BoardApi):
             and report.get("chatLink") == f"codex://threads/{self.LOCAL_THREAD}"
             and report.get("cloudLink") is False
             and report.get("cardClick") is True
+            and report.get("idle") == "Spyhop smoke idle"
+            and report.get("unverified") == "Registro local no disponible"
             and self._opened_thread == self.LOCAL_THREAD
             and report.get("status") == "Historial local · sin App Server compartido · Nube: tiempo de espera agotado"
             and report.get("origin") in ("about:", "data:")

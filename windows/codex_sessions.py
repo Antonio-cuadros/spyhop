@@ -32,6 +32,15 @@ def text(value):
     return " ".join(value.split())[:180] if isinstance(value, str) else ""
 
 
+def thread_title(value, thread_id):
+    title = text(value)
+    return "" if title.lower() == thread_id.lower() else title
+
+
+def untitled(thread_id):
+    return f"Sin título · {thread_id[-8:]}"
+
+
 def subagent(source):
     if isinstance(source, dict):
         return "subagent" in source or "subAgent" in source
@@ -214,6 +223,15 @@ class LocalSessions:
             self.statuses[thread_id] = old
         return path, old[2]
 
+    def thread_evidence(self, thread_id, stored_path, live_path, now):
+        found = self.evidence(stored_path, thread_id) or self.evidence(live_path, thread_id)
+        if found is None:
+            # The index can still point to a rollout from a previous location.
+            self.scanned_threads(now)
+            row = self.rollouts.get(thread_id, {})
+            found = self.evidence(row.get("rollout_path"), thread_id)
+        return found or (None, None)
+
     def snapshot(self, live, now=None):
         now = time.time() if now is None else now
         recent = self.indexed_threads(now - RECENT_SECONDS)
@@ -232,17 +250,28 @@ class LocalSessions:
         open_turns = {}
         for thread_id, stored in threads.items():
             runtime = live.get(thread_id, {})
-            path = stored.get("rollout_path") or runtime.get("path")
             if runtime and (runtime.get("parentThreadId") or subagent(runtime.get("source"))):
                 continue
-            log, recorded = self.evidence(path, thread_id) or (None, None)
+            log, recorded = self.thread_evidence(thread_id, stored.get("rollout_path"), runtime.get("path"), now)
             status, evidence = card_status(runtime.get("status"), recorded.status if recorded else None)
+            if status == "unknown":
+                if log is None:
+                    evidence = "local_log_missing"
+                elif recorded is None:
+                    evidence = "local_turn_missing"
+                elif recorded.status == "open" and not recorded.started_at:
+                    evidence = "local_start_missing"
             cwd = runtime.get("cwd") or stored.get("cwd")
             project = text(re.split(r"[/\\]", cwd.rstrip("/\\"))[-1]) if isinstance(cwd, str) else ""
-            title = text(runtime.get("name")) or titles.get(thread_id) or text(stored.get("title"))
+            title = (
+                thread_title(runtime.get("name"), thread_id)
+                or thread_title(titles.get(thread_id), thread_id)
+                or thread_title(stored.get("title"), thread_id)
+                or untitled(thread_id)
+            )
             card = {
                 "id": thread_id,
-                "title": title or f"Conversación · {thread_id[-8:]}",
+                "title": title,
                 "project": project,
                 "status": status,
                 "evidence": evidence,

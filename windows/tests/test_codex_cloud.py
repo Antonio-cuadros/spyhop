@@ -156,8 +156,10 @@ class CloudTest(unittest.TestCase):
     def test_waiting_and_idle_are_distinct(self):
         self.assertEqual(cloud.classify(active(THREAD)), ("working", "runtime"))
         self.assertEqual(cloud.classify(active(THREAD, (2,))), ("waiting", "input"))
-        self.assertEqual(cloud.classify(active(THREAD, (9,))), ("unknown", "unavailable"))
+        self.assertEqual(cloud.classify(active(THREAD, (9,))), ("unknown", "cloud_status_unknown"))
         thread = wire.Thread()
+        thread.status.not_loaded.SetInParent()
+        self.assertEqual(cloud.classify(thread), ("unknown", "cloud_not_loaded"))
         thread.status.idle.SetInParent()
         self.assertEqual(cloud.classify(thread), ("idle", "runtime"))
         self.assertEqual(cloud.classify(thread, 2), ("interrupted", "recorded"))
@@ -174,8 +176,8 @@ class CloudTest(unittest.TestCase):
 
     def test_disabling_cloud_removes_cards_and_keeps_local(self):
         monitor = board.Monitor(self.home)
-        monitor.state = {"source": "live", "sessions": [{"id": THREAD, "updated": NOW}]}
-        result = [{"id": THREAD, "origin": "cloud", "updated": NOW + 1}]
+        monitor.state = {"source": "live", "sessions": [{"id": THREAD, "title": "Nombre local", "updated": NOW}]}
+        result = [{"id": THREAD, "title": cloud.untitled(THREAD), "origin": "cloud", "updated": NOW + 1}]
         with patch.object(monitor.cloud, "snapshot", return_value=("connected", result)) as query:
             worker = threading.Thread(target=monitor.run_cloud)
             worker.start()
@@ -185,7 +187,9 @@ class CloudTest(unittest.TestCase):
                 end = time.monotonic() + 2
                 while monitor.payload()["cloud"] != "connected" and time.monotonic() < end:
                     time.sleep(.01)
-                self.assertEqual(monitor.payload()["sessions"], [{**result[0], "hasLocalChat": True}])
+                self.assertEqual(monitor.payload()["sessions"], [
+                    {**result[0], "hasLocalChat": True, "title": "Nombre local"},
+                ])
                 monitor.choose_cloud(False)
                 self.assertEqual(monitor.payload()["cloud"], "disabled")
                 self.assertEqual(monitor.payload()["sessions"], monitor.state["sessions"])
@@ -194,6 +198,19 @@ class CloudTest(unittest.TestCase):
                 monitor.refresh_cloud.set()
                 worker.join(timeout=3)
                 self.assertFalse(worker.is_alive())
+
+    def test_cloud_thread_without_a_descriptive_title(self):
+        self.login()
+        thread = active(THREAD)
+        thread.name = THREAD
+        other = active(OTHER)
+        other.ClearField("name")
+        state, cards = self.run_rpc(
+            lambda *_: wire.ListThreadsResponse(data={"values": [thread, other]}),
+            lambda *_: None,
+        )
+        self.assertEqual(state, "connected")
+        self.assertEqual([card["title"] for card in cards], ["Sin título · 4c221547", "Sin título · 4c221548"])
 
 
 if __name__ == "__main__":

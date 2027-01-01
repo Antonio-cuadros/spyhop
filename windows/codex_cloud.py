@@ -5,7 +5,7 @@ import re
 import time
 from pathlib import Path
 
-from codex_sessions import RECENT_SECONDS, THREAD_ID, card_status, text, timestamp
+from codex_sessions import RECENT_SECONDS, THREAD_ID, card_status, text, thread_title, timestamp, untitled
 
 
 HOST = "codex-cloud-backend.chatgpt.com:443"
@@ -44,7 +44,7 @@ def classify(thread, last_turn=None):
         names = {1: "waitingOnApproval", 2: "waitingOnUserInput"}
         active = [names[flag] for flag in flags if flag in names]
         if flags and not active:
-            return "unknown", "unavailable"
+            return "unknown", "cloud_status_unknown"
         return card_status({"type": "active", "activeFlags": active}, None)
     if variant == "system_error":
         return "error", "runtime"
@@ -52,7 +52,9 @@ def classify(thread, last_turn=None):
         return {1: "finished", 2: "interrupted", 3: "error"}[last_turn], "recorded"
     if variant == "idle":
         return "idle", "runtime"
-    return "unknown", "unavailable"
+    if variant == "not_loaded":
+        return "unknown", "cloud_not_loaded"
+    return "unknown", "cloud_status_unknown"
 
 
 def connection_status(grpc, error):
@@ -189,7 +191,7 @@ class CloudSessions:
             status, evidence = classify(thread, last_turn)
             cards.append({
                 "id": thread_id,
-                "title": text(thread.name) or f"Conversación · {thread_id[-8:]}",
+                "title": thread_title(thread.name, thread_id) or untitled(thread_id),
                 "project": text(re.split(r"[/\\]", thread.cwd.rstrip("/\\"))[-1]),
                 "status": status,
                 "evidence": evidence,
