@@ -2,6 +2,21 @@
 
 Kanban para sesiones locales y de Codex Cloud. El tablero usa títulos nativos y muestra si Codex está trabajando, necesita una respuesta o ha terminado un turno. La ventana se abre en un perfil de Edge propio y el icono de la bandeja muestra las solicitudes de intervención.
 
+## Ejecutable portátil
+
+Descarga el artefacto **Spyhop-Windows-x64** del flujo **Windows preview**, extrae `Spyhop.exe` y ábrelo con doble clic. El ejecutable incluye Python y el conector de Codex Cloud. Usa el runtime WebView2 de Windows para dibujar el Kanban en su propia ventana. La interfaz consulta los estados mediante un puente interno.
+
+Activa **Mostrar Codex Cloud** en la ventana para incluir las sesiones de la cuenta seleccionada en Codex CLI. El archivo `Spyhop.exe.sha256` permite comprobar la descarga con `Get-FileHash .\Spyhop.exe`.
+
+Para compilarlo en Windows:
+
+```powershell
+python -m pip install -r windows\requirements-portable.txt
+.\windows\build-portable.ps1
+```
+
+El ejecutable queda en `dist\Spyhop.exe`.
+
 ## Abrir el tablero
 
 Necesitas Windows 10 u 11 y Python 3.9 o posterior. Desde la raíz del fork:

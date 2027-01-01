@@ -30,6 +30,8 @@
   h1 { margin: 0; font-size: 19px; font-weight: 650 }
   header p { margin: 0; color: var(--dim); font-size: 12px }
   header a { display: none; color: var(--work); font-size: 12px }
+  #native-cloud { font-size: 12px; color: var(--ink) }
+  #native-cloud input { vertical-align: middle; accent-color: var(--work) }
   main { padding: clamp(12px, 3vw, 36px) }
   .kanban { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px }
   .lane, details { background: var(--lane); border: 1px solid var(--edge); border-radius: 10px; padding: 10px }
@@ -66,6 +68,7 @@
 <header>
   <h1>Spyhop · Codex</h1>
   <p id="source" role="status">Leyendo sesiones locales…</p>
+  <label id="native-cloud" hidden><input type="checkbox" id="cloud-enabled"> Mostrar Codex Cloud</label>
   <a href="/" target="_blank" rel="noopener">Abrir tablero</a>
 </header>
 <main>

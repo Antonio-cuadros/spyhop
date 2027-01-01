@@ -57,6 +57,21 @@ class Monitor:
         self.cloud_lock = threading.Lock()
         self.refresh_cloud = threading.Event()
 
+    def start(self):
+        self.choose_cloud(cloud_enabled())
+        self.workers = [
+            threading.Thread(target=self.run, daemon=True),
+            threading.Thread(target=self.run_cloud, daemon=True),
+        ]
+        for worker in self.workers:
+            worker.start()
+
+    def stop(self):
+        self.done.set()
+        self.refresh_cloud.set()
+        for worker in self.workers:
+            worker.join(timeout=4)
+
     def choose_cloud(self, enabled):
         with self.cloud_lock:
             self.cloud_preference = (enabled, self.cloud_preference[1] + 1)
@@ -179,20 +194,13 @@ def start_server():
     monitor = Monitor(codex_home())
     _server = create_server(monitor)
     _monitor = monitor
-    monitor.choose_cloud(cloud_enabled())
-    worker = threading.Thread(target=monitor.run, daemon=True)
-    cloud_worker = threading.Thread(target=monitor.run_cloud, daemon=True)
-    worker.start()
-    cloud_worker.start()
+    monitor.start()
     threading.Thread(target=_server.serve_forever, daemon=True).start()
 
     def shutdown():
-        monitor.done.set()
-        monitor.refresh_cloud.set()
         _server.shutdown()
         _server.server_close()
-        worker.join(timeout=4)
-        cloud_worker.join(timeout=4)
+        monitor.stop()
 
     atexit.register(shutdown)
 

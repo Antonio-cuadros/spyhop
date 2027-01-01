@@ -71,6 +71,10 @@ function render(state) {
     if (source.textContent !== label) {
         source.textContent = label;
     }
+    const control = document.getElementById("cloud-enabled");
+    if (!control.disabled && typeof state.cloudEnabled === "boolean") {
+        control.checked = state.cloudEnabled;
+    }
     for (const section of sections) {
         const sessions = state.sessions.filter(session => lanes[session.status] === section.id);
         section.querySelector("span").textContent = sessions.length;
@@ -86,15 +90,12 @@ function render(state) {
 }
 
 let previous = "";
-async function refresh() {
+async function refresh(load) {
     try {
-        const response = await fetch("/state.json", { cache: "no-store" });
-        if (!response.ok) {
-            throw new Error("Estado no disponible");
-        }
-        const data = await response.text();
+        const state = await load();
+        const data = JSON.stringify(state);
         if (data !== previous) {
-            render(JSON.parse(data));
+            render(state);
             previous = data;
         }
     } catch {
@@ -103,7 +104,39 @@ async function refresh() {
             previous = "offline";
         }
     } finally {
-        setTimeout(refresh, 3000);
+        setTimeout(() => refresh(load), 3000);
     }
 }
-refresh();
+
+if (document.body.dataset.native === "true") {
+    window.addEventListener("pywebviewready", () => {
+        const api = window.pywebview.api;
+        const control = document.getElementById("cloud-enabled");
+        document.getElementById("native-cloud").hidden = false;
+        control.addEventListener("change", async () => {
+            const enabled = control.checked;
+            control.disabled = true;
+            try {
+                if (!await api.set_cloud(enabled)) {
+                    control.checked = !enabled;
+                    source.textContent = "No se pudo guardar la preferencia de Codex Cloud";
+                    previous = "";
+                }
+            } catch {
+                control.checked = !enabled;
+                previous = "";
+            } finally {
+                control.disabled = false;
+            }
+        });
+        refresh(() => api.snapshot());
+    }, { once: true });
+} else {
+    refresh(async () => {
+        const response = await fetch("/state.json", { cache: "no-store" });
+        if (!response.ok) {
+            throw new Error("Estado no disponible");
+        }
+        return response.json();
+    });
+}
