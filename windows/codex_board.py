@@ -5,11 +5,13 @@ import http.client
 import json
 import os
 import sys
+import tempfile
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from codex_sessions import LiveCodex, LocalSessions
+from codex_cloud import POLL_SECONDS, CloudSessions
+from codex_sessions import LiveCodex, LocalSessions, object_json
 
 
 HOST = "127.0.0.1"
@@ -20,6 +22,27 @@ ASSETS = {
     "/panel": ("codex_kanban.html", "text/html; charset=utf-8"),
     "/board.js": ("codex_kanban.js", "text/javascript; charset=utf-8"),
 }
+SETTINGS = Path.home() / ".spyhop" / "codex-kanban.json"
+
+
+def cloud_enabled():
+    try:
+        return object_json(SETTINGS.read_bytes()).get("cloud") is True
+    except OSError:
+        return False
+
+
+def set_cloud_enabled(enabled):
+    SETTINGS.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=SETTINGS.parent, delete=False) as pending:
+        path = Path(pending.name)
+    try:
+        path.write_text(json.dumps({"cloud": enabled}), encoding="utf-8")
+        path.replace(SETTINGS)
+    finally:
+        path.unlink(missing_ok=True)
+    if _monitor is not None:
+        _monitor.choose_cloud(enabled)
 
 
 class Monitor:
@@ -28,6 +51,45 @@ class Monitor:
         self.live = LiveCodex(self.local.home)
         self.state = {"source": "starting", "sessions": []}
         self.done = threading.Event()
+        self.cloud = CloudSessions(self.local.home)
+        self.cloud_state = ("disabled", [])
+        self.cloud_preference = (False, 0)
+        self.cloud_lock = threading.Lock()
+        self.refresh_cloud = threading.Event()
+
+    def choose_cloud(self, enabled):
+        with self.cloud_lock:
+            self.cloud_preference = (enabled, self.cloud_preference[1] + 1)
+            self.cloud_state = ("connecting" if enabled else "disabled", [])
+            self.refresh_cloud.set()
+
+    def run_cloud(self):
+        try:
+            while not self.done.is_set():
+                with self.cloud_lock:
+                    self.refresh_cloud.clear()
+                    preference = self.cloud_preference
+                if preference[0]:
+                    result = self.cloud.snapshot(cancelled=self.refresh_cloud.is_set)
+                    with self.cloud_lock:
+                        if preference == self.cloud_preference:
+                            self.cloud_state = result
+                else:
+                    self.cloud.close()
+                self.refresh_cloud.wait(POLL_SECONDS)
+        finally:
+            self.cloud.close()
+
+    def payload(self):
+        local = self.state
+        cloud_status, cloud = self.cloud_state
+        threads = {session["id"]: session for session in local["sessions"]}
+        threads.update((session["id"], session) for session in cloud)
+        return {
+            "source": local["source"],
+            "cloud": cloud_status,
+            "sessions": sorted(threads.values(), key=lambda session: session.get("updated", 0), reverse=True),
+        }
 
     def run(self):
         try:
@@ -76,7 +138,7 @@ def create_server(monitor, port=PORT):
                 return self.response(403)
             path = self.path.partition("?")[0]
             if path == "/state.json":
-                body = json.dumps({"app": "spyhop-codex", **monitor.state}, ensure_ascii=False).encode()
+                body = json.dumps({"app": "spyhop-codex", **monitor.payload()}, ensure_ascii=False).encode()
                 return self.response(200, body, "application/json; charset=utf-8")
             if path in ASSETS:
                 name, content_type = ASSETS[path]
@@ -107,23 +169,30 @@ def read_state():
 
 
 _server = None
+_monitor = None
 
 
 def start_server():
-    global _server
+    global _server, _monitor
     if _server is not None:
         return
     monitor = Monitor(codex_home())
     _server = create_server(monitor)
+    _monitor = monitor
+    monitor.choose_cloud(cloud_enabled())
     worker = threading.Thread(target=monitor.run, daemon=True)
+    cloud_worker = threading.Thread(target=monitor.run_cloud, daemon=True)
     worker.start()
+    cloud_worker.start()
     threading.Thread(target=_server.serve_forever, daemon=True).start()
 
     def shutdown():
         monitor.done.set()
+        monitor.refresh_cloud.set()
         _server.shutdown()
         _server.server_close()
         worker.join(timeout=4)
+        cloud_worker.join(timeout=4)
 
     atexit.register(shutdown)
 
@@ -132,6 +201,13 @@ def main(argv):
     if "--doctor" in argv:
         cards = LocalSessions(codex_home()).snapshot({})
         print(f"Spyhop Codex: {len(cards)} sesiones locales recientes.")
+        if "--cloud" in argv:
+            cloud = CloudSessions(codex_home())
+            try:
+                status, sessions = cloud.snapshot()
+                print(f"Codex Cloud: {status} ({len(sessions)} sesiones).")
+            finally:
+                cloud.close()
         print("Tablero abierto." if read_state()[0] else "Tablero cerrado.")
         return
     start_server()

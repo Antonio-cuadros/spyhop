@@ -47,10 +47,12 @@ WM_TRAY = 0x8000 + 1  # WM_APP + 1
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_SHOWTIP = 0x1, 0x2, 0x4, 0x80
 MF_STRING, MF_SEPARATOR, MF_GRAYED, MF_POPUP = 0x0, 0x800, 0x1, 0x10
+MF_CHECKED = 0x8
 TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x2, 0x100, 0x80
 ERROR_ALREADY_EXISTS = 183
 
 ID_OPEN_BOARD, ID_OPEN_PANEL, ID_QUIT, ID_AUTOSTART, ID_CHATGPT = 1, 2, 3, 4, 5
+ID_CLOUD = 6
 
 
 class WNDCLASSW(ctypes.Structure):
@@ -471,6 +473,8 @@ class Tray:
             u32.AppendMenuW(m, MF_STRING, ID_OPEN_PANEL, 'Abrir panel')
         u32.AppendMenuW(m, MF_STRING, ID_OPEN_BOARD, 'Abrir tablero')
         u32.AppendMenuW(m, MF_STRING, ID_CHATGPT, 'Abrir ventana de ChatGPT')
+        cloud_flags = MF_STRING | (MF_CHECKED if B.cloud_enabled() else 0)
+        u32.AppendMenuW(m, cloud_flags, ID_CLOUD, 'Mostrar sesiones de Codex Cloud')
         autostart_label = 'Desactivar inicio con Windows' if winplat.autostart_on() else 'Iniciar con Windows'
         u32.AppendMenuW(m, MF_STRING, ID_AUTOSTART, autostart_label)
         u32.AppendMenuW(m, MF_SEPARATOR, 0, None)
@@ -487,6 +491,8 @@ class Tray:
             self.open_board()
         elif cmd == ID_CHATGPT:
             winplat.focus_codex_app()
+        elif cmd == ID_CLOUD:
+            B.set_cloud_enabled(not B.cloud_enabled())
         elif cmd == ID_AUTOSTART:
             winplat.set_autostart(not winplat.autostart_on(), os.path.join(HERE, 'codex_board.py'))
         elif cmd == ID_QUIT:

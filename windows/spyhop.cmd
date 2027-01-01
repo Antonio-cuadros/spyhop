@@ -12,7 +12,11 @@ where py >nul 2>nul && set "PY=py -3"
 where pyw >nul 2>nul && set "PYW=pyw -3"
 
 if /i "%~1"=="doctor" (
-  %PY% -X utf8 "%d%codex_board.py" --doctor
+  if /i "%~2"=="cloud" (
+    %PY% -X utf8 "%d%codex_board.py" --doctor --cloud
+  ) else (
+    %PY% -X utf8 "%d%codex_board.py" --doctor
+  )
   exit /b %errorlevel%
 )
 if /i "%~1"=="install" (

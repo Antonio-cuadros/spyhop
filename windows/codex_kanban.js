@@ -24,6 +24,15 @@ const sources = {
     local: "Historial local · sin conexión al App Server",
     unavailable: "No se pudieron leer las sesiones locales",
 };
+const cloudSources = {
+    connecting: "Conectando a Codex Cloud…",
+    connected: "Nube conectada",
+    partial: "Nube: listado parcial",
+    login_required: "Nube: requiere una sesión de Codex CLI con cuenta de ChatGPT",
+    access_denied: "Nube: acceso denegado para esta cuenta",
+    dependencies_required: "Nube: faltan los componentes de la integración",
+    unavailable: "Nube: consulta no disponible",
+};
 const clock = new Intl.DateTimeFormat("es", { dateStyle: "short", timeStyle: "short" });
 const source = document.getElementById("source");
 const sections = [...document.querySelectorAll("main section, main details")];
@@ -49,7 +58,8 @@ function card(session) {
         element.append(detail);
     }
     const when = session.updated ? clock.format(new Date(session.updated * 1000)) : "";
-    const summary = [session.project, when].filter(Boolean).join(" · ");
+    const location = session.origin === "cloud" ? "Nube" : "";
+    const summary = [location, session.project, when].filter(Boolean).join(" · ");
     if (summary) {
         element.append(node("p", summary));
     }
@@ -57,7 +67,7 @@ function card(session) {
 }
 
 function render(state) {
-    const label = sources[state.source];
+    const label = [sources[state.source], cloudSources[state.cloud]].filter(Boolean).join(" · ");
     if (source.textContent !== label) {
         source.textContent = label;
     }

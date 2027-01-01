@@ -1,6 +1,6 @@
 # Spyhop para Windows · Codex
 
-Kanban para sesiones de Codex en este equipo. El tablero usa títulos nativos y muestra si Codex está trabajando, necesita una respuesta o ha terminado un turno. La ventana se abre en un perfil de Edge propio y el icono de la bandeja muestra las solicitudes de intervención.
+Kanban para sesiones locales y de Codex Cloud. El tablero usa títulos nativos y muestra si Codex está trabajando, necesita una respuesta o ha terminado un turno. La ventana se abre en un perfil de Edge propio y el icono de la bandeja muestra las solicitudes de intervención.
 
 ## Abrir el tablero
 
@@ -25,13 +25,23 @@ Spyhop lee en modo de solo lectura el índice y los registros de `%USERPROFILE%\
 - **Turno terminado** e **Interrumpida** usan los registros explícitos del último turno. «Turno terminado» indica que acabó esa respuesta.
 - **Sin verificar** indica que el registro no permite conocer el estado actual. Si Codex Desktop o una CLI usa un App Server independiente, sus conversaciones siguen apareciendo a partir del historial local y sus solicitudes en vivo se atienden desde el cliente original.
 
+## Codex Cloud
+
+1. Instala el componente de Cloud con `py -3 -m pip install -r windows\requirements-cloud.txt` desde la raíz del fork.
+2. Usa una sesión de Codex CLI iniciada con ChatGPT que tenga una cuenta seleccionada y el archivo de credenciales local de Codex en el directorio configurado.
+3. En el menú de la bandeja, activa **Mostrar sesiones de Codex Cloud**.
+
+Spyhop enumera las sesiones de la cuenta autenticada y muestra las remotas con la etiqueta **Nube**. La consulta incluye las sesiones activas y los turnos recientes. El encabezado indica cuando el listado es parcial, requiere iniciar sesión o el servicio no está disponible. Con `windows\spyhop.cmd doctor cloud` puedes comprobar la conexión sin abrir el tablero ni mostrar los títulos.
+
+La integración de Cloud es experimental y usa el servicio de lectura que implementa el cliente de [Codex Cloud](https://github.com/openai/codex/blob/main/codex-rs/cloud-client/src/discovery.rs). La versión actual admite el inicio de sesión de Codex respaldado por su propio archivo local. La renovación de la sesión corresponde a Codex CLI.
+
 ## Privacidad
 
-Spyhop conserva en memoria los metadatos usados por el tablero. El servidor escucha exclusivamente en la interfaz de loopback y su API es de lectura. Los títulos salen de Codex y la aplicación usa solo los eventos de ciclo de vida de los turnos para interpretar el historial. Los mensajes, respuestas y argumentos de las herramientas quedan fuera de la API. El tablero funciona sin claves de modelos ni resúmenes externos.
+Spyhop conserva en memoria los metadatos usados por el tablero. El servidor escucha exclusivamente en la interfaz de loopback y su API es de lectura. Con Cloud activado, Spyhop presenta la sesión de Codex únicamente al servicio de Codex Cloud por TLS y consulta el listado y el estado de los turnos. Las vistas previas recibidas se descartan. El tablero funciona sin claves de modelos ni resúmenes externos.
 
 ## Pruebas
 
 ```powershell
 cd windows\tests
-python -X utf8 -m unittest test_codex_kanban test_app_sessions test_windows
+python -X utf8 -m unittest test_codex_cloud test_codex_kanban test_app_sessions test_windows
 ```
