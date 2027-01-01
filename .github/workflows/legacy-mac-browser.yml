@@ -3,6 +3,7 @@ name: Legacy mac browser
 # brew 로 깔리는 맥 브라우저 판(legacy/mac-browser). 버그 수정만 받으므로 시험만 돌린다
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['legacy/mac-browser/**', '.github/workflows/legacy-mac-browser.yml']
 
 permissions:
@@ -10,6 +11,7 @@ permissions:
 
 jobs:
   test:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

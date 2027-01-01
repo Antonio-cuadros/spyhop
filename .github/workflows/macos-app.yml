@@ -3,6 +3,7 @@ name: macOS app
 # PR 에서는 앱이 빌드되는지만 보고, 릴리즈를 내면 DMG 를 만들어 그 릴리즈에 붙인다
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['macos/**', 'LICENSE', '.github/workflows/macos-app.yml']
   release:
     types: [published]
@@ -12,7 +13,7 @@ permissions:
 
 jobs:
   build:
-    if: github.event_name == 'pull_request'
+    if: ${{ github.event_name == 'pull_request' && !github.event.pull_request.draft }}
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

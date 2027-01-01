@@ -3,6 +3,7 @@ name: Windows preview
 # 커뮤니티 Windows 판(windows/). 맥 판과 코드를 나누지 않으므로 windows/ 가 바뀔 때만 돈다
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['windows/**', '.github/workflows/windows.yml']
 
 permissions:
@@ -10,6 +11,7 @@ permissions:
 
 jobs:
   test:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -22,6 +24,7 @@ jobs:
         run: cd windows/tests; python -X utf8 -m unittest test_lifecycle test_omp test_focus test_summary_lang test_app_sessions test_windows test_codex_kanban test_codex_cloud
 
   portable:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
