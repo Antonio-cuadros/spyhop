@@ -36,7 +36,8 @@ Al actualizar desde el port anterior, cierra su monitor y su icono de bandeja an
 
 Spyhop lee en modo de solo lectura el índice y los registros de `%USERPROFILE%\.codex`. Si tienes configurado `CODEX_HOME`, lee ese directorio. En el tablero, las sesiones en vivo se combinan con el historial local de las últimas 12 horas. Las sesiones archivadas y los subagentes identificados quedan fuera de las tarjetas principales.
 
-- **Necesitan respuesta** y **En marcha** usan los estados en vivo del App Server existente. El CLI `codex` debe estar en `PATH` y la sesión debe estar cargada en el daemon local compartido. Spyhop se conecta mediante `codex app-server proxy` y consulta únicamente metadatos de los hilos.
+- **Necesitan respuesta** y **En marcha** usan los estados en vivo del App Server existente cuando están disponibles. El CLI `codex` debe estar en `PATH` y la sesión debe estar cargada en el daemon local compartido. Spyhop se conecta mediante `codex app-server proxy` y consulta únicamente metadatos de los hilos.
+- **Turno abierto · proceso activo** aparece en **En marcha** si hay un turno abierto en el historial y un proceso de Codex de Windows que ya existía cuando empezó el turno sigue teniendo el registro abierto. Las solicitudes de aprobación o respuesta se detectan a través del App Server.
 - **Turno terminado** e **Interrumpida** usan los registros explícitos del último turno. «Turno terminado» indica que acabó esa respuesta.
 - **Sin verificar** indica que el registro no permite conocer el estado actual. Si Codex Desktop o una CLI usa un App Server independiente, sus conversaciones siguen apareciendo a partir del historial local y sus solicitudes en vivo se atienden desde el cliente original.
 
@@ -46,7 +47,7 @@ Spyhop lee en modo de solo lectura el índice y los registros de `%USERPROFILE%\
 2. Usa una sesión de Codex CLI iniciada con ChatGPT que tenga una cuenta seleccionada y el archivo de credenciales local de Codex en el directorio configurado.
 3. En el menú de la bandeja, activa **Mostrar sesiones de Codex Cloud**.
 
-Spyhop enumera las sesiones de la cuenta autenticada y muestra las remotas con la etiqueta **Nube**. La consulta incluye las sesiones activas y los turnos recientes. El encabezado indica cuando el listado es parcial, requiere iniciar sesión o el servicio no está disponible. Con `windows\spyhop.cmd doctor cloud` puedes comprobar la conexión sin abrir el tablero ni mostrar los títulos.
+Spyhop enumera las sesiones de la cuenta autenticada y muestra las remotas con la etiqueta **Nube**. La consulta incluye las sesiones activas y los turnos recientes. El encabezado indica cuándo el listado es parcial y distingue los problemas de inicio de sesión, permisos, red, tiempo de espera y compatibilidad del servicio. Con `windows\spyhop.cmd doctor cloud` puedes comprobar la conexión sin abrir el tablero ni mostrar los títulos.
 
 La integración de Cloud es experimental y usa el servicio de lectura que implementa el cliente de [Codex Cloud](https://github.com/openai/codex/blob/main/codex-rs/cloud-client/src/discovery.rs). La versión actual admite el inicio de sesión de Codex respaldado por su propio archivo local. La renovación de la sesión corresponde a Codex CLI.
 

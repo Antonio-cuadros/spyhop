@@ -6,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import board as B
@@ -73,6 +74,21 @@ class WinPlatTest(unittest.TestCase):
         p.kill()
         p.wait(timeout=5)
         self.assertEqual(W.held_by(paths), {})
+
+    def test_codex_rollout_processes_match_only_the_codex_holder(self):
+        path = self.root / "rollout-session.jsonl"
+        path.write_text("{}\n")
+        codex = self.hold(path)
+        other = self.hold(path)
+        # Use real Windows file ownership and process timestamps with a fixture name.
+        with patch.object(W, "_snapshot", return_value=[
+            (codex.pid, os.getpid(), "codex-x86_64-pc-windows-msvc.exe"),
+            (other.pid, os.getpid(), "python.exe"),
+        ]), patch.object(W, "exe_path", return_value=r"C:\Codex\codex-x86_64-pc-windows-msvc.exe"):
+            self.assertEqual(W.codex_rollout_processes([path]), {path: [W.start_time(codex.pid)]})
+            codex.kill()
+            codex.wait(timeout=5)
+            self.assertEqual(W.codex_rollout_processes([path]), {})
 
     def test_cwd_of_child(self):
         p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], cwd=str(self.root))

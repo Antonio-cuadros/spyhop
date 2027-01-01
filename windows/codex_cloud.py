@@ -14,6 +14,7 @@ PAGE_SIZE = 50
 MAX_PAGES = 10
 POLL_SECONDS = 15
 TURN_CHECKS_PER_POLL = 5
+LIST_TIMEOUT = 8
 
 
 def account_headers(home):
@@ -52,6 +53,34 @@ def classify(thread, last_turn=None):
     if variant == "idle":
         return "idle", "runtime"
     return "unknown", "unavailable"
+
+
+def connection_status(grpc, error):
+    code = error.code()
+    status = {
+        grpc.StatusCode.UNAUTHENTICATED: "login_required",
+        grpc.StatusCode.PERMISSION_DENIED: "access_denied",
+        grpc.StatusCode.DEADLINE_EXCEEDED: "timeout",
+        grpc.StatusCode.RESOURCE_EXHAUSTED: "rate_limited",
+        grpc.StatusCode.UNIMPLEMENTED: "unsupported",
+        grpc.StatusCode.INVALID_ARGUMENT: "request_rejected",
+    }.get(code)
+    if status:
+        return status
+    if code == grpc.StatusCode.UNAVAILABLE:
+        # gRPC reports several transport failures as UNAVAILABLE. Keep its raw
+        # diagnostic out of the board because it can contain network details.
+        details = (error.details() or "").lower()
+        if any(term in details for term in ("proxy", "http connect", "connect tunnel")):
+            return "proxy_error"
+        if any(term in details for term in ("certificate", "ssl", "tls", "handshake")):
+            return "tls_error"
+        if any(term in details for term in ("dns", "getaddrinfo", "name resolution")):
+            return "dns_error"
+        return "network_unavailable"
+    if code == grpc.StatusCode.INTERNAL and "deserializ" in (error.details() or "").lower():
+        return "invalid_response"
+    return "service_error"
 
 
 class CloudSessions:
@@ -100,13 +129,9 @@ class CloudSessions:
         try:
             threads, partial = self.list_threads(wire, metadata, now, cancelled)
         except grpc.RpcError as error:
-            if error.code() == grpc.StatusCode.UNAUTHENTICATED:
-                return "login_required", []
-            if error.code() == grpc.StatusCode.PERMISSION_DENIED:
-                return "access_denied", []
-            return "unavailable", []
+            return connection_status(grpc, error), []
         except ValueError:
-            return "unavailable", []
+            return "invalid_response", []
         return ("partial" if partial else "connected"), self.cards(wire, grpc, threads, metadata, cancelled)
 
     def list_threads(self, wire, metadata, now, cancelled):
@@ -118,7 +143,7 @@ class CloudSessions:
         for _ in range(MAX_PAGES):
             if cancelled():
                 break
-            page = rpc(request, metadata=metadata, timeout=4)
+            page = rpc(request, metadata=metadata, timeout=LIST_TIMEOUT)
             if not page.HasField("data"):
                 raise ValueError("Invalid Cloud thread page")
             for thread in page.data.values:

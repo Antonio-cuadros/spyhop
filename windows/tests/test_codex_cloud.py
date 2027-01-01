@@ -115,6 +115,32 @@ class CloudTest(unittest.TestCase):
 
         self.assertEqual(self.run_rpc(expired, expired), ("login_required", []))
 
+    def test_list_failure_reports_a_specific_cloud_status(self):
+        self.login()
+        cases = [
+            (grpc.StatusCode.PERMISSION_DENIED, "", "access_denied"),
+            (grpc.StatusCode.DEADLINE_EXCEEDED, "", "timeout"),
+            (grpc.StatusCode.RESOURCE_EXHAUSTED, "", "rate_limited"),
+            (grpc.StatusCode.UNIMPLEMENTED, "", "unsupported"),
+            (grpc.StatusCode.INVALID_ARGUMENT, "", "request_rejected"),
+            (grpc.StatusCode.UNAVAILABLE, "proxy tunnel refused", "proxy_error"),
+            (grpc.StatusCode.UNAVAILABLE, "SSL certificate verify failed", "tls_error"),
+            (grpc.StatusCode.UNAVAILABLE, "DNS resolution failed", "dns_error"),
+            (grpc.StatusCode.UNAVAILABLE, "connect refused", "network_unavailable"),
+            (grpc.StatusCode.INTERNAL, "error", "service_error"),
+        ]
+        for code, details, status in cases:
+            with self.subTest(code=code, status=status):
+                def fail(_, context):
+                    context.abort(code, details + " PRIVATE")
+
+                self.assertEqual(self.run_rpc(fail, fail), (status, []))
+
+    def test_list_response_without_thread_data_reports_incompatibility(self):
+        self.login()
+        result = self.run_rpc(lambda *_: wire.ListThreadsResponse(), lambda *_: None)
+        self.assertEqual(result, ("invalid_response", []))
+
     def test_requires_existing_selected_chatgpt_account(self):
         path = self.home / "auth.json"
         with patch.object(grpc, "secure_channel") as connect:

@@ -16,13 +16,19 @@ const labels = {
     interrupted: "Turno interrumpido",
     idle: "Sesión inactiva",
     open: "Turno abierto · estado sin verificar",
+    local_process: "Turno abierto · proceso activo",
     unavailable: "Estado sin verificar",
 };
 const sources = {
     starting: "Leyendo sesiones locales…",
     live: "Codex en vivo · historial reciente",
-    local: "Historial local · sin conexión al App Server",
+    local: "Historial local",
     unavailable: "No se pudieron leer las sesiones locales",
+};
+const localConnections = {
+    socket_missing: "sin App Server compartido",
+    cli_missing: "Codex CLI fuera de PATH",
+    proxy_failed: "App Server: sin respuesta válida",
 };
 const cloudSources = {
     connecting: "Conectando a Codex Cloud…",
@@ -31,7 +37,16 @@ const cloudSources = {
     login_required: "Nube: requiere una sesión de Codex CLI con cuenta de ChatGPT",
     access_denied: "Nube: acceso denegado para esta cuenta",
     dependencies_required: "Nube: faltan los componentes de la integración",
-    unavailable: "Nube: consulta no disponible",
+    timeout: "Nube: tiempo de espera agotado",
+    rate_limited: "Nube: límite de solicitudes alcanzado",
+    unsupported: "Nube: el servicio no admite esta consulta",
+    request_rejected: "Nube: el servicio rechazó la consulta",
+    invalid_response: "Nube: respuesta incompatible",
+    proxy_error: "Nube: error del proxy de red",
+    tls_error: "Nube: error de conexión TLS",
+    dns_error: "Nube: error de resolución DNS",
+    network_unavailable: "Nube: no se pudo conectar al servicio",
+    service_error: "Nube: error del servicio",
 };
 const clock = new Intl.DateTimeFormat("es", { dateStyle: "short", timeStyle: "short" });
 const source = document.getElementById("source");
@@ -67,7 +82,8 @@ function card(session) {
 }
 
 function render(state) {
-    const label = [sources[state.source], cloudSources[state.cloud]].filter(Boolean).join(" · ");
+    const label = [sources[state.source], localConnections[state.localConnection], cloudSources[state.cloud]]
+        .filter(Boolean).join(" · ");
     if (source.textContent !== label) {
         source.textContent = label;
     }

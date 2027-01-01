@@ -52,8 +52,9 @@ class SmokeApi(BoardApi):
         super().__init__(monitor)
         self._report_ready = threading.Event()
         self._report = {}
-        self._monitor.state = {"source": "live", "sessions": [{
+        self._monitor.state = {"source": "local", "localConnection": "socket_missing", "sessions": [{
             "id": "local", "title": "Spyhop smoke local", "status": "working",
+            "evidence": "local_process",
         }]}
         self._monitor.cloud_state = ("connected", [{
             "id": "cloud", "title": "Spyhop smoke cloud", "status": "waiting",
@@ -66,6 +67,8 @@ class SmokeApi(BoardApi):
 
     def set_cloud(self, enabled):
         self._monitor.choose_cloud(enabled)
+        if enabled:
+            self._monitor.cloud_state = ("timeout", [])
         return True
 
     def check_window(self, window):
@@ -79,14 +82,22 @@ class SmokeApi(BoardApi):
                 if (!cloud || !api?.capture) return;
                 clearInterval(probe);
                 const local = document.querySelector('#working article h3')?.textContent;
+                const evidence = document.querySelector('#working article .reason')?.textContent;
+                const source = document.getElementById('source');
                 const toggle = document.getElementById('cloud-enabled');
                 const wasEnabled = toggle.checked;
                 toggle.click();
                 const changed = setInterval(() => {
-                    if (document.querySelector('#waiting article')) return;
+                    if (document.querySelector('#waiting article') || toggle.checked || toggle.disabled) return;
                     clearInterval(changed);
-                    api.capture({local, cloud, origin: location.protocol, wasEnabled,
-                                 disabled: !toggle.checked && !toggle.disabled});
+                    const disabled = true;
+                    toggle.click();
+                    const diagnosed = setInterval(() => {
+                        if (!source.textContent.includes('Nube: tiempo de espera agotado')) return;
+                        clearInterval(diagnosed);
+                        api.capture({local, cloud, evidence, status: source.textContent,
+                                     origin: location.protocol, wasEnabled, disabled});
+                    }, 100);
                 }, 100);
             }, 100);
         """)
@@ -96,6 +107,8 @@ class SmokeApi(BoardApi):
         report["ok"] = (
             report.get("local") == "Spyhop smoke local"
             and report.get("cloud") == "Spyhop smoke cloud"
+            and report.get("evidence") == "Turno abierto · proceso activo"
+            and report.get("status") == "Historial local · sin App Server compartido · Nube: tiempo de espera agotado"
             and report.get("origin") in ("about:", "data:")
             and report.get("wasEnabled") is True
             and report.get("disabled") is True

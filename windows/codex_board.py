@@ -102,6 +102,7 @@ class Monitor:
         threads.update((session["id"], session) for session in cloud)
         return {
             "source": local["source"],
+            "localConnection": local.get("localConnection"),
             "cloud": cloud_status,
             "sessions": sorted(threads.values(), key=lambda session: session.get("updated", 0), reverse=True),
         }
@@ -113,6 +114,7 @@ class Monitor:
                 try:
                     self.state = {
                         "source": "live" if live is not None else "local",
+                        "localConnection": self.live.reason,
                         "sessions": self.local.snapshot(live or {}),
                     }
                 except (OSError, ValueError):

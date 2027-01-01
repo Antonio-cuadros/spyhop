@@ -6,6 +6,7 @@ import sys
 import tempfile
 import threading
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -60,16 +61,49 @@ class CodexKanbanTest(unittest.TestCase):
     def test_durable_evidence_does_not_infer_work_or_wait(self):
         self.write({"type": "task_started", "turn_id": "B"},
                    {"type": "turn_aborted", "turn_id": "A"})
-        self.assertEqual(sessions.rollout_status(self.path), "open")
+        self.assertEqual(sessions.rollout_status(self.path).status, "open")
         self.assertEqual(sessions.card_status(None, "open"), ("unknown", "open"))
         with self.path.open("a", encoding="utf-8") as file:
             file.write('{"type":"event_msg","payload":{"type":"task_complete","turn_id":"B"}}')
-        self.assertEqual(sessions.rollout_status(self.path), "open")
+        self.assertEqual(sessions.rollout_status(self.path).status, "open")
         with self.path.open("a", encoding="utf-8") as file:
             file.write("\n")
-        self.assertEqual(sessions.rollout_status(self.path), "finished")
+        self.assertEqual(sessions.rollout_status(self.path).status, "finished")
         self.write({"type": "task_complete", "error": {"message": "PRIVATE"}})
-        self.assertEqual(sessions.rollout_status(self.path), "error")
+        self.assertEqual(sessions.rollout_status(self.path).status, "error")
+
+    def test_open_turn_needs_a_matching_process_without_live_status(self):
+        self.index()
+        start = NOW - 30
+        self.write({"type": "task_started", "turn_id": "B", "started_at": start})
+        with patch.object(sessions, "rollout_processes", return_value={}) as holders:
+            card = self.local.snapshot({}, NOW)[0]
+            self.assertEqual((card["status"], card["evidence"]), ("unknown", "open"))
+            self.assertIn(self.path.resolve(), holders.call_args.args[0])
+
+            holders.return_value = {self.path.resolve(): [NOW - 5]}
+            self.assertEqual(self.local.snapshot({}, NOW)[0]["status"], "unknown")
+            holders.return_value = {self.path.resolve(): [NOW - 120]}
+            card = self.local.snapshot({}, NOW)[0]
+            self.assertEqual((card["status"], card["evidence"]), ("working", "local_process"))
+
+            holders.return_value = {}
+            live = {THREAD: {"status": {"type": "active", "activeFlags": ["waitingOnUserInput"]}}}
+            card = self.local.snapshot(live, NOW)[0]
+            self.assertEqual((card["status"], card["evidence"]), ("waiting", "input"))
+            self.assertEqual(holders.call_args.args[0], {})
+
+            self.write({"type": "task_started", "turn_id": "B", "started_at": start},
+                       {"type": "task_complete", "turn_id": "B"})
+            self.assertEqual(self.local.snapshot({}, NOW)[0]["status"], "finished")
+            self.assertEqual(holders.call_args.args[0], {})
+
+    def test_turn_start_uses_log_timestamp_when_payload_omits_it(self):
+        start = NOW - 30
+        event = {"type": "event_msg", "payload": {"type": "turn_started", "turn_id": "B"},
+                 "timestamp": datetime.fromtimestamp(start, timezone.utc).isoformat()}
+        self.path.write_text(json.dumps(event) + "\n", encoding="utf-8")
+        self.assertEqual(sessions.rollout_status(self.path).started_at, start)
 
     def test_live_status_supersedes_last_completed_turn(self):
         self.index()
@@ -125,6 +159,22 @@ for line in sys.stdin:
         self.assertIn(THREAD, result)
         self.assertEqual(result[THREAD]["name"], "Título")
         self.assertNotIn("PRIVATE", json.dumps(result))
+
+    def test_proxy_reports_why_live_connection_is_missing(self):
+        proxy = sessions.LiveCodex(self.home)
+        self.addCleanup(proxy.close)
+        self.assertIsNone(proxy.snapshot())
+        self.assertEqual(proxy.reason, "socket_missing")
+        proxy.socket.parent.mkdir()
+        proxy.socket.touch()
+        proxy.retry_at = 0
+        with patch.object(sessions.shutil, "which", return_value=None):
+            self.assertIsNone(proxy.snapshot())
+        self.assertEqual(proxy.reason, "cli_missing")
+        proxy.retry_at = 0
+        with patch.object(proxy, "connect", side_effect=OSError):
+            self.assertIsNone(proxy.snapshot())
+        self.assertEqual(proxy.reason, "proxy_failed")
 
     def test_board_serves_same_snapshot_to_tray_and_browser(self):
         monitor = board.Monitor(self.home)

@@ -10,7 +10,9 @@ import subprocess
 import sys
 import threading
 import time
+from datetime import datetime
 from pathlib import Path
+from typing import NamedTuple
 
 
 RECENT_SECONDS = 12 * 60 * 60
@@ -45,8 +47,28 @@ def timestamp(seconds, milliseconds=None):
     return value / 1000 if value > 10**11 else value
 
 
+class RolloutTurn(NamedTuple):
+    status: str
+    started_at: float = 0
+
+
+def turn_started_at(event, record):
+    started = timestamp(event.get("started_at"))
+    if started:
+        return started
+    value = record.get("timestamp")
+    if isinstance(value, str):
+        try:
+            moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+            if moment.tzinfo is not None:
+                return moment.timestamp()
+        except (ValueError, OverflowError):
+            pass
+    return 0
+
+
 def rollout_status(path):
-    """Use complete lifecycle records only. An open turn cannot prove live activity."""
+    """Use complete lifecycle records and keep the open turn's start time."""
     try:
         with path.open("rb") as stream:
             end = stream.seek(0, os.SEEK_END)
@@ -56,7 +78,7 @@ def rollout_status(path):
     except OSError:
         return None
     lines = raw.split(b"\n")
-    turn, status = None, None
+    turn, state = None, None
     for line in lines[bool(start):-1]:
         if not any(marker in line for marker in (b"task_", b"turn_")):
             continue
@@ -67,13 +89,22 @@ def rollout_status(path):
         kind = event.get("type")
         turn_id = event.get("turn_id")
         if kind in ("task_started", "turn_started"):
-            turn, status = turn_id, "open"
+            turn = turn_id
+            state = RolloutTurn("open", turn_started_at(event, record))
         elif not (turn and turn_id and turn != turn_id):
             if kind in ("task_complete", "turn_complete"):
-                status = "error" if event.get("error") else "finished"
+                state = RolloutTurn("error" if event.get("error") else "finished")
             elif kind == "turn_aborted":
-                status = "interrupted"
-    return status
+                state = RolloutTurn("interrupted")
+    return state
+
+
+def rollout_processes(paths):
+    if not paths or sys.platform != "win32":
+        return {}
+    import winplat
+
+    return winplat.codex_rollout_processes(paths)
 
 
 class LocalSessions:
@@ -181,7 +212,7 @@ class LocalSessions:
         if not old or old[:2] != (path, version):
             old = (path, version, rollout_status(path))
             self.statuses[thread_id] = old
-        return old[2]
+        return path, old[2]
 
     def snapshot(self, live, now=None):
         now = time.time() if now is None else now
@@ -198,16 +229,18 @@ class LocalSessions:
                 threads.setdefault(thread_id, {})
         self.statuses = {key: value for key, value in self.statuses.items() if key in threads}
         cards = []
+        open_turns = {}
         for thread_id, stored in threads.items():
             runtime = live.get(thread_id, {})
             path = stored.get("rollout_path") or runtime.get("path")
             if runtime and (runtime.get("parentThreadId") or subagent(runtime.get("source"))):
                 continue
-            status, evidence = card_status(runtime.get("status"), self.evidence(path, thread_id))
+            log, recorded = self.evidence(path, thread_id) or (None, None)
+            status, evidence = card_status(runtime.get("status"), recorded.status if recorded else None)
             cwd = runtime.get("cwd") or stored.get("cwd")
             project = text(re.split(r"[/\\]", cwd.rstrip("/\\"))[-1]) if isinstance(cwd, str) else ""
             title = text(runtime.get("name")) or titles.get(thread_id) or text(stored.get("title"))
-            cards.append({
+            card = {
                 "id": thread_id,
                 "title": title or f"Conversación · {thread_id[-8:]}",
                 "project": project,
@@ -215,7 +248,16 @@ class LocalSessions:
                 "evidence": evidence,
                 "updated": max(timestamp(runtime.get("updatedAt")),
                                timestamp(stored.get("updated_at"), stored.get("updated_at_ms"))),
-            })
+            }
+            if status == "unknown" and recorded and recorded.status == "open" and recorded.started_at:
+                open_turns[log] = (recorded.started_at, card)
+            cards.append(card)
+        # A Codex process can reopen an old rollout while idle. Require the
+        # recorded turn to have started during a process that still holds it.
+        for log, starts in rollout_processes(open_turns).items():
+            started, card = open_turns[log]
+            if any(0 < process_start <= started + 1 for process_start in starts):
+                card.update(status="working", evidence="local_process")
         return sorted(cards, key=lambda card: card["updated"], reverse=True)
 
 
@@ -247,6 +289,7 @@ class LiveCodex:
         self.replies = None
         self.next_id = 0
         self.retry_at = 0
+        self.reason = None
 
     def close(self):
         process, self.process = self.process, None
@@ -302,8 +345,12 @@ class LiveCodex:
         return response
 
     def connect(self):
+        if not os.path.lexists(self.socket):
+            self.reason = "socket_missing"
+            return False
         binary = shutil.which("codex")
-        if not binary or not os.path.lexists(self.socket):
+        if not binary:
+            self.reason = "cli_missing"
             return False
         command = [binary]
         if sys.platform == "win32":
@@ -345,8 +392,10 @@ class LiveCodex:
                     # Ignore previews and any message content returned by Codex.
                     keys = ("name", "status", "cwd", "path", "updatedAt", "source", "parentThreadId")
                     threads[thread_id] = {key: thread.get(key) for key in keys}
+            self.reason = None
             return threads
         except (OSError, ValueError, KeyError, queue.Empty):
             self.close()
+            self.reason = "proxy_failed"
             self.retry_at = time.monotonic() + 10
             return None
