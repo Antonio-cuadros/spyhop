@@ -31,12 +31,13 @@ class CodexKanbanTest(unittest.TestCase):
         self.path = self.home / "sessions" / "2026" / "12" / "31" / f"rollout-{THREAD}.jsonl"
         self.path.parent.mkdir(parents=True)
 
-    def index(self):
+    def index(self, rollout_path=None):
         db = sqlite3.connect(self.home / "state_5.sqlite")
         try:
             db.execute("CREATE TABLE threads (id, title, cwd, source, rollout_path, updated_at, updated_at_ms, archived)")
             db.executemany("INSERT INTO threads VALUES (?,?,?,?,?,?,?,?)", [
-                (THREAD, "Título original", r"C:\work\Android", "vscode", str(self.path), NOW, 0, 0),
+                (THREAD, "Título original", r"C:\work\Android", "vscode",
+                 str(rollout_path or self.path), NOW, 0, 0),
                 (OTHER, "Subagente", "", '{"subagent":"review"}', "", NOW, 0, 0),
                 ("034ae654-8270-7ee1-9af7-2ed54c221549", "Archivada", "", "cli", "", NOW, 0, 1),
             ])
@@ -61,11 +62,9 @@ class CodexKanbanTest(unittest.TestCase):
         self.assertNotIn("PRIVATE", json.dumps(cards))
 
     def test_recovers_relocated_rollout_and_explains_missing_evidence(self):
-        self.index()
+        self.index(self.path.with_suffix(".old"))
         card = self.local.snapshot({}, NOW)[0]
         self.assertEqual((card["status"], card["evidence"]), ("unknown", "local_log_missing"))
-        with sqlite3.connect(self.home / "state_5.sqlite") as db:
-            db.execute("UPDATE threads SET rollout_path = ? WHERE id = ?", (str(self.path) + ".old", THREAD))
         meta = {"type": "session_meta", "payload": {"id": THREAD}}
         self.path.write_text(json.dumps(meta) + "\n", encoding="utf-8")
         os.utime(self.path, (NOW, NOW))
