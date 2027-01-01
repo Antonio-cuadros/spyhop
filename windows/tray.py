@@ -15,27 +15,22 @@
 평소 쓰는 Edge 와 섞이지 않고, 작업 표시줄에도 따로 보인다.
 """
 import ctypes
-import json
 import os
 import shutil
 import subprocess
 import sys
 import time
-import urllib.request
 from ctypes import wintypes as W
-from urllib.parse import quote
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-import board as B  # noqa: E402
+import codex_board as B  # noqa: E402
 import winplat  # noqa: E402
 
 PORT = B.PORT
 BOARD_URL = 'http://127.0.0.1:%d/' % PORT
 PANEL_URL = BOARD_URL + 'panel'
 TICK_MS = 3000           # 아이콘을 다시 그리는 주기
-ENSURE_EVERY = 5         # 보드가 꺼졌는지 보는 주기(초)
-STALE = 120              # 보드가 이만큼 상태를 안 고쳤으면 꺼진 것으로 본다
 MAX_ROWS = 15
 
 u32 = ctypes.WinDLL('user32', use_last_error=True)
@@ -52,10 +47,12 @@ WM_TRAY = 0x8000 + 1  # WM_APP + 1
 NIM_ADD, NIM_MODIFY, NIM_DELETE = 0, 1, 2
 NIF_MESSAGE, NIF_ICON, NIF_TIP, NIF_SHOWTIP = 0x1, 0x2, 0x4, 0x80
 MF_STRING, MF_SEPARATOR, MF_GRAYED, MF_POPUP = 0x0, 0x800, 0x1, 0x10
+MF_CHECKED = 0x8
 TPM_RIGHTBUTTON, TPM_RETURNCMD, TPM_NONOTIFY = 0x2, 0x100, 0x80
 ERROR_ALREADY_EXISTS = 183
 
-ID_OPEN_BOARD, ID_OPEN_PANEL, ID_START, ID_QUIT, ID_SESSION = 1, 2, 3, 4, 100
+ID_OPEN_BOARD, ID_OPEN_PANEL, ID_QUIT, ID_AUTOSTART, ID_CHATGPT = 1, 2, 3, 4, 5
+ID_CLOUD = 6
 
 
 class WNDCLASSW(ctypes.Structure):
@@ -209,36 +206,12 @@ def make_icon(text, color):
         u32.ReleaseDC(None, screen)
 
 
-def read_state():
-    """(보드가 살아 있나, 세션 목록). 보드가 STALE 초 넘게 상태를 안 고쳤으면 꺼진 것."""
-    try:
-        with open(B.STATE, encoding='utf-8') as f:
-            state = json.load(f)
-    except (OSError, ValueError):
-        return False, []
-    if time.time() - state.get('at', 0) > STALE:
-        return False, []
-    return True, state.get('sessions') or []
-
-
-def waited(sec):
-    sec = max(0, int(time.time() - (sec or time.time())))
-    return 'now' if sec < 60 else '%dm' % (sec // 60) if sec < 3600 else '%dh' % (sec // 3600) if sec < 86400 else '%dd' % (sec // 86400)
-
-
-def ensure_board():
-    """Claude·Codex 가 떠 있는데 보드가 꺼져 있으면 다시 켠다 (맥 메뉴바 플러그인과 같은 일)."""
-    try:
-        if not B.watching() and B.agent_pids():
-            winplat.spawn_detached(winplat.python_cmd() + [os.path.join(HERE, 'board.py'), '--ensure'],
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    except Exception as e:  # 트레이는 계속 떠 있어야 한다
-        sys.stderr.write('tray ensure: %s\n' % e)
+read_state = B.read_state
 
 
 def start_board():
-    winplat.spawn_detached(winplat.python_cmd() + [os.path.join(HERE, 'board.py'), '--ensure'],
-                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if not read_state()[0]:
+        B.start_server()
 
 
 def edge():
@@ -251,7 +224,7 @@ def edge():
 
 
 # 보드 창 · 패널은 Spyhop 전용 Edge 프로필로 띄운다. 평소 Edge 와 섞이지 않고, 이 프로필의 창만 골라 다시 쓸 수 있다
-APP_PROFILE = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'Spyhop', 'window')
+APP_PROFILE = os.path.join(os.environ.get('LOCALAPPDATA') or os.path.expanduser('~'), 'Spyhop', 'window-codex')
 BOARD_SIZE = (1280, 860)
 PANEL_SIZE = (380, 560)
 WM_OPEN_BOARD = winplat.WM_OPEN_BOARD
@@ -403,25 +376,8 @@ def launch_window(url, size):
     return None
 
 
-def server_up(timeout=0.3):
-    import socket
-    try:
-        socket.create_connection(('127.0.0.1', PORT), timeout=timeout).close()
-        return True
-    except OSError:
-        return False
-
-
-ask_tray_to_open_board = winplat.ask_tray_to_open_board
-
-
-def go(handle):
-    """보드에게 그 세션으로 가 달라고 한다. 방금 사용자가 누른 트레이가 앞으로 가져오기 권한을 보드에 넘겨준다."""
-    u32.AllowSetForegroundWindow(0xFFFFFFFF)  # ASFW_ANY
-    try:
-        urllib.request.urlopen(BOARD_URL + 'switch?h=' + quote(handle, safe=''), timeout=8).read()
-    except OSError:
-        pass
+def ask_tray_to_open_board():
+    return winplat.ask_tray_to_open_board('SpyhopCodexTray')
 
 
 class Tray:
@@ -429,14 +385,13 @@ class Tray:
         self.nid = None  # 창을 만드는 동안 오는 메시지가 아래 값들을 찾지 않게 먼저 둔다
         self.hinst = k32.GetModuleHandleW(None)
         self.proc = WNDPROC(self.wndproc)  # 참조를 붙들어 둔다 (안 그러면 콜백이 사라진다)
-        wc = WNDCLASSW(0, self.proc, 0, 0, self.hinst, None, None, None, None, 'SpyhopTray')
+        wc = WNDCLASSW(0, self.proc, 0, 0, self.hinst, None, None, None, None, 'SpyhopCodexTray')
         u32.RegisterClassW(ctypes.byref(wc))
         self.taskbar_created = u32.RegisterWindowMessageW('TaskbarCreated')  # 탐색기가 다시 뜨면 아이콘을 다시 단다
-        self.hwnd = u32.CreateWindowExW(0, 'SpyhopTray', 'Spyhop', 0, 0, 0, 0, 0, None, None, self.hinst, None)
+        self.hwnd = u32.CreateWindowExW(0, 'SpyhopCodexTray', 'Spyhop', 0, 0, 0, 0, 0, None, None, self.hinst, None)
         self.icon = None
         self.key = None
         self.sessions = []
-        self.ensured = 0
         self.panel = None  # 트레이가 연 패널 창. 다시 누르면 새로 열지 않고 이 창을 앞으로
         self.board = None  # 트레이가 연 보드 창. 마찬가지
         self.nid = NOTIFYICONDATAW()
@@ -448,16 +403,13 @@ class Tray:
         u32.SetTimer(self.hwnd, 1, TICK_MS, None)
 
     def refresh(self, add=False):
-        if time.time() - self.ensured > ENSURE_EVERY:
-            self.ensured = time.time()
-            ensure_board()
         up, ss = read_state()
         self.sessions = ss
-        wait = sum(1 for s in ss if s.get('status') == 'wait')
-        busy = sum(1 for s in ss if s.get('status') == 'busy')
+        wait = sum(1 for s in ss if s.get('status') == 'waiting')
+        busy = sum(1 for s in ss if s.get('status') == 'working')
         text = (str(wait) if wait < 100 else '99') if wait else '·'
         color = BLUE if up else GRAY
-        tip = ('Spyhop · My turn %d · Working %d' % (wait, busy)) if up else 'Spyhop · board is off'
+        tip = ('Spyhop · Necesitan respuesta %d · En marcha %d' % (wait, busy)) if up else 'Spyhop · Tablero cerrado'
         key = (text, color, tip)
         if key == self.key and not add:
             return
@@ -495,12 +447,7 @@ class Tray:
         if hwnd:
             bring_front(hwnd, board_rect(hwnd) if off_screen(hwnd) or too_small(hwnd) else None)
             return
-        if not server_up():
-            start_board()
-            for _ in range(50):  # 최대 10초
-                if server_up():
-                    break
-                time.sleep(.2)
+        start_board()
         hwnd = self.board = launch_window(BOARD_URL, BOARD_SIZE)
         if hwnd:
             bring_front(hwnd, board_rect(hwnd))
@@ -509,43 +456,45 @@ class Tray:
         up, ss = read_state()
         m = u32.CreatePopupMenu()
         if up:
-            wait = [s for s in ss if s.get('status') == 'wait']
-            u32.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, 'My turn %d · Working %d' % (len(wait), len(ss) - len(wait)))
-            u32.AppendMenuW(m, MF_SEPARATOR, 0, None)
-            for i, s in enumerate(ss[:MAX_ROWS]):
-                title = (s.get('title') or 'Session').replace('&', '&&').replace('\n', ' ')
+            waiting = sum(s['status'] == 'waiting' for s in ss)
+            working = sum(s['status'] == 'working' for s in ss)
+            u32.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, 'Necesitan respuesta %d · En marcha %d' % (waiting, working))
+            for s in ss[:MAX_ROWS]:
+                title = s['title'].replace('&', '&&')
                 if len(title) > 40:
                     title = title[:39] + '…'
-                mark = '●' if s.get('status') == 'wait' else '○'
-                prog = '%d/%d' % (s['done'], s['total']) if s.get('total') else '—'
-                u32.AppendMenuW(m, MF_STRING, ID_SESSION + i, '%s  %s\t%s · %s' % (mark, title, prog, waited(s.get('since'))))
+                mark = '●' if s['status'] == 'waiting' else '○'
+                u32.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, '%s  %s' % (mark, title))
             if len(ss) > MAX_ROWS:
-                u32.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, '… %d more on the board' % (len(ss) - MAX_ROWS))
+                u32.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, '… %d más en el tablero' % (len(ss) - MAX_ROWS))
             if not ss:
-                u32.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, 'No AI sessions open')
+                u32.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, 'Sin sesiones recientes')
             u32.AppendMenuW(m, MF_SEPARATOR, 0, None)
-            u32.AppendMenuW(m, MF_STRING, ID_OPEN_PANEL, 'Open panel')
-            u32.AppendMenuW(m, MF_STRING, ID_OPEN_BOARD, 'Open full board')
-        else:
-            u32.AppendMenuW(m, MF_STRING | MF_GRAYED, 0, 'Board is off · starts when Claude or Codex runs')
-            u32.AppendMenuW(m, MF_STRING, ID_START, 'Start the board now')
-            u32.AppendMenuW(m, MF_STRING, ID_OPEN_BOARD, 'Open board')
+            u32.AppendMenuW(m, MF_STRING, ID_OPEN_PANEL, 'Abrir panel')
+        u32.AppendMenuW(m, MF_STRING, ID_OPEN_BOARD, 'Abrir tablero')
+        u32.AppendMenuW(m, MF_STRING, ID_CHATGPT, 'Abrir ventana de ChatGPT')
+        cloud_flags = MF_STRING | (MF_CHECKED if B.cloud_enabled() else 0)
+        u32.AppendMenuW(m, cloud_flags, ID_CLOUD, 'Mostrar sesiones de Codex Cloud')
+        autostart_label = 'Desactivar inicio con Windows' if winplat.autostart_on() else 'Iniciar con Windows'
+        u32.AppendMenuW(m, MF_STRING, ID_AUTOSTART, autostart_label)
         u32.AppendMenuW(m, MF_SEPARATOR, 0, None)
-        u32.AppendMenuW(m, MF_STRING, ID_QUIT, 'Hide tray icon')
+        u32.AppendMenuW(m, MF_STRING, ID_QUIT, 'Salir de Spyhop')
         pt = W.POINT()
         u32.GetCursorPos(ctypes.byref(pt))
         u32.SetForegroundWindow(self.hwnd)  # 이렇게 해야 바깥을 누르면 메뉴가 닫힌다
         cmd = u32.TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, self.hwnd, None)
         u32.PostMessageW(self.hwnd, WM_NULL, 0, 0)
         u32.DestroyMenu(m)
-        if cmd >= ID_SESSION and cmd - ID_SESSION < len(ss):
-            go(ss[cmd - ID_SESSION]['handle'])
-        elif cmd == ID_OPEN_PANEL:
+        if cmd == ID_OPEN_PANEL:
             self.open_panel()
         elif cmd == ID_OPEN_BOARD:
             self.open_board()
-        elif cmd == ID_START:
-            start_board()
+        elif cmd == ID_CHATGPT:
+            winplat.focus_codex_app()
+        elif cmd == ID_CLOUD:
+            B.set_cloud_enabled(not B.cloud_enabled())
+        elif cmd == ID_AUTOSTART:
+            winplat.set_autostart(not winplat.autostart_on(), os.path.join(HERE, 'codex_board.py'))
         elif cmd == ID_QUIT:
             u32.DestroyWindow(self.hwnd)
 
@@ -590,7 +539,7 @@ def install():
     made = winplat.make_shortcuts('Spyhop', winplat.windowed_python(),
                                   '-X utf8 "%s" --open-board' % os.path.join(HERE, 'tray.py'),
                                   os.path.join(HERE, 'spyhop.ico'), HERE,
-                                  'Every AI coding session on one board')
+                                  'Kanban local de Codex')
     for p in made:
         print('made: %s' % p)
 
@@ -598,7 +547,7 @@ def install():
 def uninstall():
     for p in winplat.remove_shortcuts('Spyhop'):
         print('removed: %s' % p)
-    B.set_autostart(False)
+    winplat.set_autostart(False, os.path.join(HERE, 'codex_board.py'))
     print('Start at login: off')
 
 
@@ -612,7 +561,7 @@ def main():
     except (AttributeError, OSError):
         pass
     # 트레이는 하나만 (아이콘을 여러 번 눌러도). 이미 떠 있으면 보드 창 열기만 그쪽에 전하고 끝낸다
-    k32.CreateMutexW(None, False, 'Local\\SpyhopTray')
+    k32.CreateMutexW(None, False, 'Local\\SpyhopCodexTray')
     if ctypes.get_last_error() == ERROR_ALREADY_EXISTS:
         if '--open-board' in sys.argv:
             for _ in range(30):  # 막 뜨는 중인 트레이면 창이 생길 때까지 잠깐 기다린다
@@ -620,8 +569,7 @@ def main():
                     break
                 time.sleep(.1)
         return
-    if '--start-board' in sys.argv and not B.watching():
-        start_board()
+    start_board()
     tray = Tray()
     if '--open-board' in sys.argv:
         u32.PostMessageW(tray.hwnd, WM_OPEN_BOARD, 0, 0)  # 트레이를 띄운 뒤 메시지 처리 중에 연다

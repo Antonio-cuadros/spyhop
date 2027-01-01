@@ -90,7 +90,7 @@ If a session is missing or looks wrong, the doctor explains, card by card, how e
 /usr/bin/python3 /Applications/Spyhop.app/Contents/Resources/spyhop/board.py --doctor
 ```
 
-Coming from the browser version, using OMP or cmux, or uninstalling: see the [guide](docs/guide.md). On Windows? A community-maintained preview lives in [`windows/`](windows/README.md). It is separate from the macOS app and not installed through Homebrew.
+Coming from the browser version, using OMP or cmux, or uninstalling: see the [guide](docs/guide.md). On Windows, this fork includes a [local Kanban board for Codex](windows/README.md).
 
 ## Privacy and cost
 

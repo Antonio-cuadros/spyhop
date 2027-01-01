@@ -1,5 +1,4 @@
 """Windows 에서 ps · lsof 대신 쓰는 것들(winplat)을 실제 자식 프로세스로 확인한다. 맥에서는 건너뛴다."""
-import json
 import os
 import subprocess
 import sys
@@ -7,6 +6,7 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import board as B
@@ -75,6 +75,23 @@ class WinPlatTest(unittest.TestCase):
         p.wait(timeout=5)
         self.assertEqual(W.held_by(paths), {})
 
+    def test_codex_rollout_processes_match_only_the_codex_holder(self):
+        path = self.root / "rollout-session.jsonl"
+        path.write_text("{}\n")
+        codex = self.hold(path)
+        other = self.hold(path)
+        # Use real Windows file ownership and process timestamps with a fixture name.
+        with patch.object(W, "_snapshot", return_value=[
+            (codex.pid, os.getpid(), "codex-x86_64-pc-windows-msvc.exe"),
+            (other.pid, os.getpid(), "python.exe"),
+        ]), patch.object(W, "exe_path", return_value=r"C:\Codex\codex-x86_64-pc-windows-msvc.exe"):
+            self.assertEqual(W.codex_rollout_processes([path]), {path: [W.start_time(codex.pid)]})
+            extended = Path("\\\\?\\" + str(path.resolve()))
+            self.assertEqual(W.codex_rollout_processes([extended]), {extended: [W.start_time(codex.pid)]})
+            codex.kill()
+            codex.wait(timeout=5)
+            self.assertEqual(W.codex_rollout_processes([path]), {})
+
     def test_cwd_of_child(self):
         p = subprocess.Popen([sys.executable, '-c', 'import time; time.sleep(60)'], cwd=str(self.root))
         self.children.append(p)
@@ -103,26 +120,12 @@ class WinPlatTest(unittest.TestCase):
         self.assertEqual(shim[1], str(npm / 'node_modules' / '@openai' / 'codex' / 'bin' / 'codex.js'))
         self.assertEqual(W.npm_shim(r'C:\bin\claude.exe'), [r'C:\bin\claude.exe'])
 
-    def test_tray_icon_and_state(self):
+    def test_tray_icon(self):
         import tray as T
         for text in ('·', '3', '99'):
             icon = T.make_icon(text, T.BLUE)
             self.assertTrue(icon, text)
             T.u32.DestroyIcon(icon)
-        state = self.root / 'state.json'
-        old = B.STATE
-        try:
-            B.STATE = str(state)
-            self.assertEqual(T.read_state(), (False, []))  # 상태 파일이 없으면 보드가 꺼진 것
-            sessions = [{'handle': 'proc_1', 'status': 'wait'}, {'handle': 'proc_2', 'status': 'busy'}]
-            state.write_text(json.dumps({'at': time.time(), 'sessions': sessions}), encoding='utf-8')
-            self.assertEqual(T.read_state(), (True, sessions))
-            state.write_text(json.dumps({'at': time.time() - T.STALE - 5, 'sessions': sessions}), encoding='utf-8')
-            self.assertEqual(T.read_state(), (False, []))  # 오래 안 고친 상태는 꺼진 보드
-        finally:
-            B.STATE = old
-        self.assertEqual(T.waited(time.time()), 'now')
-        self.assertEqual(T.waited(time.time() - 300), '5m')
 
     def test_app_icon_is_built_from_the_mac_icon(self):
         sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))

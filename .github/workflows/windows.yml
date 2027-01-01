@@ -3,6 +3,7 @@ name: Windows preview
 # 커뮤니티 Windows 판(windows/). 맥 판과 코드를 나누지 않으므로 windows/ 가 바뀔 때만 돈다
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
     paths: ['windows/**', '.github/workflows/windows.yml']
 
 permissions:
@@ -10,12 +11,54 @@ permissions:
 
 jobs:
   test:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
+      - run: python -m pip install -r windows/requirements-cloud.txt
       - name: Tests
         # 브라우저 화면(test_board_ui)·동시 요청(test_robustness)·데모 화면(test_topic_groups) 시험은 러너 환경에 따라 결과가 달라 로컬에서만 돌린다
-        run: cd windows/tests; python -X utf8 -m unittest test_lifecycle test_omp test_focus test_summary_lang test_app_sessions test_windows
+        run: cd windows/tests; python -X utf8 -m unittest test_lifecycle test_omp test_focus test_summary_lang test_app_sessions test_windows test_codex_kanban test_codex_cloud
+
+  portable:
+    if: ${{ !github.event.pull_request.draft }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - run: python -m pip install -r windows/requirements-portable.txt
+      - name: Build Spyhop.exe
+        run: ./windows/build-portable.ps1
+      - name: Launch the portable Kanban
+        shell: pwsh
+        run: |
+          $result = Join-Path $env:RUNNER_TEMP 'spyhop-smoke.json'
+          $app = Start-Process -FilePath 'dist/Spyhop.exe' -ArgumentList @('--smoke-result', "`"$result`"") -PassThru
+          if (-not $app.WaitForExit(90000)) {
+            Stop-Process -Id $app.Id -ErrorAction SilentlyContinue
+            throw 'Spyhop did not finish its native window test.'
+          }
+          if (-not (Test-Path $result)) {
+            throw "Spyhop exited before the native window test completed (code $($app.ExitCode))."
+          }
+          $report = Get-Content -Raw $result | ConvertFrom-Json
+          $report | ConvertTo-Json -Compress
+          if (-not $report.ok -or $app.ExitCode -ne 0) {
+            throw 'The packaged Kanban could not render or update its local and Cloud cards.'
+          }
+      - name: Record SHA-256
+        run: |
+          $hash = (Get-FileHash dist/Spyhop.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  Spyhop.exe" | Set-Content -Encoding ascii dist/Spyhop.exe.sha256
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Spyhop-Windows-x64
+          path: |
+            dist/Spyhop.exe
+            dist/Spyhop.exe.sha256

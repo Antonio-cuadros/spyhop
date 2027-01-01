@@ -1,0 +1,78 @@
+// Read-only subset of the Codex Cloud protocol implemented in openai/codex.
+// Sources are cloud-client/src/{discovery,activation_wire,history_wire,transcript_wire}.rs.
+syntax = "proto3";
+
+package spyhop.cloud;
+
+message ListThreadsRequest {
+  optional string cursor = 1;
+  uint32 limit = 2;
+  int32 sort_key = 3;
+  int32 sort_direction = 4;
+  optional bool archived = 5;
+  StringList originators = 6;
+}
+
+message StringList {}
+
+message ListThreadsResponse {
+  Threads data = 1;
+  string next_cursor = 2;
+}
+
+message Threads {
+  repeated Thread values = 1;
+}
+
+message Thread {
+  string cwd = 6;
+  string id = 14;
+  string model = 15;
+  string name = 17;
+  string parent_thread_id = 19;
+  string reasoning_effort = 23;
+  SessionSource source = 28;
+  ThreadStatus status = 29;
+  int64 updated_at = 32;
+}
+
+message SessionSource {
+  Empty sub_agent = 3;
+}
+
+message ThreadStatus {
+  oneof value {
+    Empty not_loaded = 1;
+    Empty idle = 2;
+    Empty system_error = 3;
+    ActiveStatus active = 4;
+  }
+}
+
+message Empty {}
+
+message ActiveStatus {
+  IntList active_flags = 1;
+}
+
+message IntList {
+  repeated int32 values = 1;
+}
+
+message ListTurnsRequest {
+  string thread_id = 1;
+  uint32 limit = 3;
+  int32 order = 4;
+}
+
+message ListTurnsResponse {
+  Turns data = 1;
+}
+
+message Turns {
+  repeated Turn values = 1;
+}
+
+message Turn {
+  int32 status = 8;
+}
