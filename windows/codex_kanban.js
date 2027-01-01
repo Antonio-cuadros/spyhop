@@ -51,6 +51,7 @@ const cloudSources = {
 const clock = new Intl.DateTimeFormat("es", { dateStyle: "short", timeStyle: "short" });
 const source = document.getElementById("source");
 const sections = [...document.querySelectorAll("main section, main details")];
+const native = document.body.dataset.native === "true";
 
 if (location.pathname === "/panel") {
     document.title = "Spyhop panel";
@@ -65,7 +66,26 @@ function node(tag, value) {
 
 function card(session) {
     const element = document.createElement("article");
-    element.append(node("h3", session.title));
+    const heading = node("h3", session.title);
+    if (session.origin !== "cloud" || session.hasLocalChat) {
+        const link = node("a", session.title);
+        link.className = "card-link";
+        link.title = "Abrir chat en Codex";
+        link.href = "codex://threads/" + encodeURIComponent(session.id);
+        if (native) {
+            link.addEventListener("click", async event => {
+                event.preventDefault();
+                const error = document.getElementById("open-thread-error");
+                try {
+                    error.hidden = await window.pywebview.api.open_thread(session.id);
+                } catch {
+                    error.hidden = false;
+                }
+            });
+        }
+        heading.replaceChildren(link);
+    }
+    element.append(heading);
     const reason = labels[session.evidence] || labels[session.status];
     if (reason) {
         const detail = node("p", reason);
@@ -124,7 +144,7 @@ async function refresh(load) {
     }
 }
 
-if (document.body.dataset.native === "true") {
+if (native) {
     window.addEventListener("pywebviewready", () => {
         const api = window.pywebview.api;
         const control = document.getElementById("cloud-enabled");

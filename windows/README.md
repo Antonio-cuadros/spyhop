@@ -8,6 +8,8 @@ Descarga el artefacto **Spyhop-Windows-x64** del flujo **Windows preview**, extr
 
 Activa **Mostrar Codex Cloud** en la ventana para incluir las sesiones de la cuenta seleccionada en Codex CLI. El archivo `Spyhop.exe.sha256` permite comprobar la descarga con `Get-FileHash .\Spyhop.exe`.
 
+Haz clic en una tarjeta local para abrir el chat en Codex Desktop. Windows usa la aplicación asociada a los enlaces `codex://`. Las tarjetas de Cloud permiten abrir el chat si Spyhop encuentra el mismo hilo en el historial local. El enlace de escritorio documentado se aplica a chats locales. [Enlaces directos de Codex](https://developers.openai.com/codex/app/commands/#chats)
+
 Para compilarlo en Windows:
 
 ```powershell

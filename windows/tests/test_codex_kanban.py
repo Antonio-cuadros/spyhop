@@ -13,6 +13,7 @@ from unittest.mock import patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import codex_board as board
 import codex_sessions as sessions
+import spyhop_portable as portable
 
 
 THREAD = "034ae654-8270-7ee1-9af7-2ed54c221547"
@@ -194,6 +195,17 @@ for line in sys.stdin:
         response = connection.getresponse()
         self.assertIn("frame-ancestors 'none'", response.getheader("Content-Security-Policy"))
         self.assertIn("Necesitan respuesta", response.read().decode())
+
+    def test_portable_opens_only_a_chat_id_through_the_windows_protocol(self):
+        api = portable.BoardApi(board.Monitor(self.home))
+        with patch.object(portable.os, "startfile", create=True) as launch:
+            for value in (None, {}, "codex://threads/new", THREAD + "?prompt=test"):
+                self.assertFalse(api.open_thread(value))
+            launch.assert_not_called()
+            self.assertTrue(api.open_thread(THREAD))
+            launch.assert_called_once_with(f"codex://threads/{THREAD}")
+            launch.side_effect = OSError("no protocol handler")
+            self.assertFalse(api.open_thread(THREAD))
 
 
 if __name__ == "__main__":

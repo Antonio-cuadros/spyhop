@@ -99,7 +99,9 @@ class Monitor:
         local = self.state
         cloud_status, cloud = self.cloud_state
         threads = {session["id"]: session for session in local["sessions"]}
-        threads.update((session["id"], session) for session in cloud)
+        for session in cloud:
+            thread_id = session["id"]
+            threads[thread_id] = {**session, "hasLocalChat": True} if thread_id in threads else session
         return {
             "source": local["source"],
             "localConnection": local.get("localConnection"),

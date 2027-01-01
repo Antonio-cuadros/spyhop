@@ -185,7 +185,7 @@ class CloudTest(unittest.TestCase):
                 end = time.monotonic() + 2
                 while monitor.payload()["cloud"] != "connected" and time.monotonic() < end:
                     time.sleep(.01)
-                self.assertEqual(monitor.payload()["sessions"], result)
+                self.assertEqual(monitor.payload()["sessions"], [{**result[0], "hasLocalChat": True}])
                 monitor.choose_cloud(False)
                 self.assertEqual(monitor.payload()["cloud"], "disabled")
                 self.assertEqual(monitor.payload()["sessions"], monitor.state["sessions"])

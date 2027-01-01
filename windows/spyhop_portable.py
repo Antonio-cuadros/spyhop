@@ -4,11 +4,13 @@ import argparse
 import base64
 import hashlib
 import json
+import os
 import sys
 import threading
 from pathlib import Path
 
 from codex_board import HERE, Monitor, codex_home, set_cloud_enabled
+from codex_sessions import THREAD_ID
 
 
 def portable_html():
@@ -46,14 +48,26 @@ class BoardApi:
         self._monitor.choose_cloud(enabled)
         return True
 
+    def open_thread(self, thread_id):
+        if not isinstance(thread_id, str) or not THREAD_ID.fullmatch(thread_id):
+            return False
+        try:
+            os.startfile(f"codex://threads/{thread_id}")
+        except OSError:
+            return False
+        return True
+
 
 class SmokeApi(BoardApi):
+    LOCAL_THREAD = "034ae654-8270-7ee1-9af7-2ed54c221547"
+
     def __init__(self, monitor):
         super().__init__(monitor)
         self._report_ready = threading.Event()
         self._report = {}
+        self._opened_thread = None
         self._monitor.state = {"source": "local", "localConnection": "socket_missing", "sessions": [{
-            "id": "local", "title": "Spyhop smoke local", "status": "working",
+            "id": self.LOCAL_THREAD, "title": "Spyhop smoke local", "status": "working",
             "evidence": "local_process",
         }]}
         self._monitor.cloud_state = ("connected", [{
@@ -64,6 +78,10 @@ class SmokeApi(BoardApi):
     def capture(self, report):
         self._report = report
         self._report_ready.set()
+
+    def open_thread(self, thread_id):
+        self._opened_thread = thread_id
+        return True
 
     def set_cloud(self, enabled):
         self._monitor.choose_cloud(enabled)
@@ -82,6 +100,13 @@ class SmokeApi(BoardApi):
                 if (!cloud || !api?.capture) return;
                 clearInterval(probe);
                 const local = document.querySelector('#working article h3')?.textContent;
+                const localLink = document.querySelector('#working article a');
+                const chatLink = localLink?.getAttribute('href');
+                const cloudLink = document.querySelector('#waiting article a') !== null;
+                const bounds = localLink?.closest('article').getBoundingClientRect();
+                const target = bounds && document.elementFromPoint(bounds.right - 5, bounds.bottom - 5);
+                const cardClick = Boolean(target && target === localLink);
+                if (cardClick) target.click();
                 const evidence = document.querySelector('#working article .reason')?.textContent;
                 const source = document.getElementById('source');
                 const toggle = document.getElementById('cloud-enabled');
@@ -95,7 +120,8 @@ class SmokeApi(BoardApi):
                     const diagnosed = setInterval(() => {
                         if (!source.textContent.includes('Nube: tiempo de espera agotado')) return;
                         clearInterval(diagnosed);
-                        api.capture({local, cloud, evidence, status: source.textContent,
+                        api.capture({local, cloud, evidence, chatLink, cloudLink, cardClick,
+                                     status: source.textContent,
                                      origin: location.protocol, wasEnabled, disabled});
                     }, 100);
                 }, 100);
@@ -108,6 +134,10 @@ class SmokeApi(BoardApi):
             report.get("local") == "Spyhop smoke local"
             and report.get("cloud") == "Spyhop smoke cloud"
             and report.get("evidence") == "Turno abierto · proceso activo"
+            and report.get("chatLink") == f"codex://threads/{self.LOCAL_THREAD}"
+            and report.get("cloudLink") is False
+            and report.get("cardClick") is True
+            and self._opened_thread == self.LOCAL_THREAD
             and report.get("status") == "Historial local · sin App Server compartido · Nube: tiempo de espera agotado"
             and report.get("origin") in ("about:", "data:")
             and report.get("wasEnabled") is True
