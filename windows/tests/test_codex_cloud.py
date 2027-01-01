@@ -88,6 +88,8 @@ class CloudTest(unittest.TestCase):
             requested.append((query.cursor, query.HasField("originators"), query.archived,
                               auth.get("authorization"), auth.get("chatgpt-account-id")))
             if not query.cursor:
+                # Check the official wire tags independently of the shared test bindings.
+                self.assertEqual(query.SerializeToString(), bytes.fromhex("10 32 18 03 20 02 28 00 32 00"))
                 return wire.ListThreadsResponse(data={"values": [old, shadow]}, next_cursor="next")
             return wire.ListThreadsResponse(data={"values": [done]})
 

@@ -10,7 +10,7 @@ message ListThreadsRequest {
   int32 sort_key = 3;
   int32 sort_direction = 4;
   optional bool archived = 5;
-  StringList originators = 9;
+  StringList originators = 6;
 }
 
 message StringList {}
